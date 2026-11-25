@@ -119,6 +119,74 @@ class Scanner:
         await asyncio.to_thread(self.store.put_seq, h, data)
         return data
 
+    # ------------------------------------------------------------------ grouping
+    def _ranges(self, n: int, scope: str, offset: int, limit: int, sample: int):
+        if scope == "page":
+            offset = max(0, min(offset, n))
+            ranges, sampled = [(offset, min(limit, n - offset))], False
+        elif n <= sample:
+            ranges, sampled = [(0, n)], False
+        else:
+            blocks = 20
+            per = max(1, sample // blocks)
+            ranges, sampled = [((n - per) * b // (blocks - 1), per) for b in range(blocks)], True
+        pieces = []
+        for off, cnt in ranges:
+            for o in range(off, off + cnt, 2000):
+                pieces.append((o, min(2000, off + cnt - o)))
+        return pieces, sampled
+
+    async def groupby(self, spec: dict, prop: str, scope: str, offset: int, limit: int, sample: int, owner,
+                      per_group: int = 300, max_groups: int = 2000):
+        """Group the scanned objects by their exact value of `prop`: value -> count + objects."""
+        cls = spec["cls"]
+        n = await self.col.length(spec, owner)
+        pieces, sampled = self._ranges(n, scope, offset, limit, sample)
+        out, failed = await self._run_chunks(spec, cls, pieces, owner, f"group by {prop}", props=[prop])
+        groups: dict = {}
+        for off, vals, res in out:
+            if res is None:
+                continue
+            for x, v in zip(vals, res["values"][prop]):
+                key = ("undefined",) if is_error(v) or v is None else ("v", _hashable(v))
+                g = groups.get(key)
+                if g is None:
+                    g = groups[key] = {"value": None if key[0] == "undefined" else v, "undefined": key[0] == "undefined", "count": 0, "items": []}
+                g["count"] += 1
+                if len(g["items"]) < per_group:
+                    g["items"].append(x)
+
+        def order(item):
+            key, g = item
+            if key[0] == "undefined":
+                return (2, 0, "")
+            v = g["value"]
+            if isinstance(v, bool):
+                return (0, int(v), "")
+            if isinstance(v, (int, float)):
+                return (0, v, "")
+            return (1, -g["count"], str(v))
+
+        ordered = sorted(groups.items(), key=order)
+        scanned = sum(len(vals) for _, vals, res in out if res is not None)
+        return {
+            "prop": prop,
+            "scanned": scanned,
+            "failed": failed,
+            "sampled": sampled,
+            "distinct": sum(1 for k in groups if k[0] != "undefined"),
+            "truncated": len(ordered) > max_groups,
+            "groups": [
+                {
+                    "value": to_wire(g["value"]),
+                    "undefined": g["undefined"],
+                    "count": g["count"],
+                    "items": [self.col.objects.wire_item(cls, x) for x in g["items"]],
+                }
+                for _, g in ordered[:max_groups]
+            ],
+        }
+
     # ------------------------------------------------------------------ statistics
     async def stats(self, spec: dict, props: list[str], scope: str, offset: int, limit: int, sample: int, owner):
         cls = spec["cls"]
@@ -176,6 +244,14 @@ class Scanner:
 
 
 # ====================================================================== aggregation helpers
+def _hashable(v):
+    if isinstance(v, list):
+        return tuple(_hashable(x) for x in v)
+    if isinstance(v, bool):
+        return ("bool", v)
+    return v
+
+
 def _log10(v) -> float | None:
     if v > 0:
         return math.log10(v)  # exact enough even for huge ints

@@ -3,6 +3,8 @@ import { api, type CollectionSpec, type NumericSummary, type PropMeta, type Prop
 import { shortText, type Wire } from "../api/wire";
 import { BarChart, fmt, ScatterChart, type Bar } from "../components/Charts";
 import { IntView } from "../components/NumberView";
+import { PropHover, PropLabel } from "../components/PropLabel";
+import { GroupTable } from "./GroupTable";
 
 type Scope = { scope: "page" | "all"; sample: number };
 type Mode = "hist" | "index" | "value" | "line" | "bar";
@@ -156,7 +158,7 @@ export function StatsView({
 
           <div className="stats-chart">
             <div className="chart-head">
-              <b>{sel?.label}</b>
+              <b>{selected !== "__x" ? <PropLabel cls={(spec.cls as string) ?? "integer"} name={selected}>{sel?.label}</PropLabel> : sel?.label}</b>
               {sel?.ps?.numeric_of && <span className="muted small"> ({sel.ps.numeric_of})</span>}
               <span className="spacer" />
               <div className="seg small">
@@ -169,6 +171,9 @@ export function StatsView({
             </div>
             {sel && <StatsChart sel={sel} mode={m} />}
           </div>
+          {selected !== "__x" && byName[selected] && (
+            <GroupTable spec={spec} meta={byName[selected]} scope={scope} offset={offset} limit={limit} />
+          )}
 
           {stats.absent.length > 0 && (
             <section>
@@ -206,8 +211,8 @@ export function StatsView({
                   const s = stats.props[p];
                   const n = s.numeric!;
                   return (
-                    <tr key={p} className={selected === p ? "sel" : ""} onClick={() => pick(p)}>
-                      <td>{byName[p]?.label}{s.numeric_of && <span className="muted small"> ({s.numeric_of})</span>}</td>
+                    <PropHover as="tr" cls={(spec.cls as string) ?? "integer"} name={p} key={p} className={selected === p ? "sel" : ""} onClick={() => pick(p)}>
+                      <td><span className="prop-label">{byName[p]?.label}</span>{s.numeric_of && <span className="muted small"> ({s.numeric_of})</span>}</td>
                       <td><NumCell w={n.min} /></td>
                       <td><NumCell w={n.median} /></td>
                       <td><NumCell w={n.mean} /></td>
@@ -215,7 +220,7 @@ export function StatsView({
                       <td>{n.std != null ? fmt(n.std) : "—"}</td>
                       <td>{n.distinct?.toLocaleString()}</td>
                       <td>{s.errors ? s.errors.toLocaleString() : ""}</td>
-                    </tr>
+                    </PropHover>
                   );
                 })}
               </tbody>
@@ -233,15 +238,15 @@ export function StatsView({
                   const s = stats.props[p];
                   const share = s.defined ? (s.true ?? 0) / s.defined : 0;
                   return (
-                    <tr key={p} className={selected === p ? "sel" : ""} onClick={() => pick(p)}>
-                      <td>{byName[p]?.label}</td>
+                    <PropHover as="tr" cls={(spec.cls as string) ?? "integer"} name={p} key={p} className={selected === p ? "sel" : ""} onClick={() => pick(p)}>
+                      <td><span className="prop-label">{byName[p]?.label}</span></td>
                       <td>{s.true?.toLocaleString()}</td>
                       <td>{s.false?.toLocaleString()}</td>
                       <td>
                         <span className="share"><span style={{ width: `${share * 100}%` }} /></span> {(share * 100).toFixed(share > 0 && share < 0.01 ? 2 : 1)}%
                       </td>
                       <td>{s.errors ? s.errors.toLocaleString() : ""}</td>
-                    </tr>
+                    </PropHover>
                   );
                 })}
               </tbody>
@@ -254,10 +259,10 @@ export function StatsView({
               <table className="stats-table">
                 <tbody>
                   {groups.cat.map((p) => (
-                    <tr key={p} className={selected === p ? "sel" : ""} onClick={() => pick(p)}>
-                      <td>{byName[p]?.label}</td>
+                    <PropHover as="tr" cls={(spec.cls as string) ?? "integer"} name={p} key={p} className={selected === p ? "sel" : ""} onClick={() => pick(p)}>
+                      <td><span className="prop-label">{byName[p]?.label}</span></td>
                       <td>{stats.props[p].categories?.map(([k, c]) => `${k}: ${c.toLocaleString()}`).join(" · ")}</td>
-                    </tr>
+                    </PropHover>
                   ))}
                 </tbody>
               </table>

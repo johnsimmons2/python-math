@@ -111,6 +111,7 @@ class Registry:
     classes: dict[str, ObjectClass] = field(default_factory=dict)
     props: dict[str, dict[str, PropDef]] = field(default_factory=dict)
     sequences: dict[str, SequenceDef] = field(default_factory=dict)
+    docs: dict[str, dict[str, dict]] = field(default_factory=dict)  # cls -> prop -> default doc fields
     _finalized: bool = False
 
     def add_class(self, c: ObjectClass):
@@ -174,6 +175,26 @@ class Registry:
 
 
 REGISTRY = Registry()
+
+DOC_FIELDS = ("summary", "meaning", "calculation", "notes", "oeis")
+
+
+def register_docs(cls: str, docs: dict[str, dict]):
+    """Default documentation for properties (editable copies live in the store)."""
+    for name, d in docs.items():
+        unknown = set(d) - set(DOC_FIELDS)
+        if unknown:
+            raise ValueError(f"unknown doc fields for {cls}.{name}: {unknown}")
+        REGISTRY.docs.setdefault(cls, {})[name] = d
+
+
+def default_doc(cls: str, name: str) -> dict:
+    p = REGISTRY.prop(cls, name)
+    d = {f: "" for f in DOC_FIELDS}
+    d.update(REGISTRY.docs.get(cls, {}).get(name, {}))
+    if not d["summary"]:
+        d["summary"] = (p.description or p.label).split("\n")[0]
+    return d
 
 
 def object_class(name: str, label: str, description: str = ""):

@@ -129,6 +129,25 @@ export function openInspector(sourceId: string, sourceTitle: string, cls: string
   });
 }
 
+/** Open (or focus) a sub-tab inside a collection tab, to the right of its list view. */
+export function openInnerPanel(tabId: string, p: { id: string; component: string; title: string; params?: object }) {
+  const inner = innerDocks.get(tabId);
+  if (!inner) return;
+  const existing = inner.getPanel(p.id);
+  if (existing) {
+    existing.api.setActive();
+    return;
+  }
+  const beside = inner.panels.find((x) => x.id !== VIEW_PANEL);
+  inner.addPanel({
+    id: p.id,
+    component: p.component,
+    title: p.title,
+    params: p.params ?? {},
+    position: beside ? { referencePanel: beside.id, direction: "within" } : { referencePanel: VIEW_PANEL, direction: "right" },
+  });
+}
+
 /** Inspector panels saved by older versions lived in the outer dock; move them into their tab. */
 export function migrateOuterInspectors() {
   if (!dock) return;
@@ -167,6 +186,44 @@ export function openCompare(aId: string, bId: string) {
     params,
     position: { referencePanel: aId, direction: "within" },
   });
+}
+
+/** Open (or focus) the property page for cls.name. */
+export function openPropDoc(cls: string, name: string, mode: "view" | "edit" = "view") {
+  if (!dock) return;
+  const id = `doc:${cls}:${name}`;
+  const existing = dock.getPanel(id);
+  if (existing) {
+    existing.api.updateParameters({ cls, name, mode });
+    existing.api.setActive();
+    return;
+  }
+  dock.addPanel({
+    id,
+    component: "propdoc",
+    title: `ⓘ ${name}`,
+    params: { cls, name, mode },
+    position: dock.activePanel ? { referencePanel: dock.activePanel.id, direction: "within" } : undefined,
+  });
+}
+
+/** Open (or focus) the properties explorer; replaces the "New tab" page it was opened from. */
+export function openPropExplorer(replacePanelId?: string) {
+  if (!dock) return;
+  const existing = dock.getPanel("propexplorer");
+  if (existing) {
+    existing.api.setActive();
+  } else {
+    const ref = replacePanelId ?? dock.activePanel?.id;
+    dock.addPanel({
+      id: "propexplorer",
+      component: "propexplorer",
+      title: "ⓘ Properties",
+      params: {},
+      position: ref ? { referencePanel: ref, direction: "within" } : undefined,
+    });
+  }
+  if (replacePanelId) dock.getPanel(replacePanelId)?.api.close();
 }
 
 export function collectionTabs(): { id: string; title: string }[] {

@@ -2,7 +2,7 @@ import type { IDockviewPanelProps } from "dockview-react";
 import { useState } from "react";
 import { api, ApiError, type CollectionSpec } from "../api/client";
 import { useApp } from "../api/live";
-import { openCollection } from "../workspace";
+import { openCollection, openPropExplorer } from "../workspace";
 
 const PRESETS: { label: string; spec: CollectionSpec }[] = [
   { label: "Primes ≤ 1,000", spec: { kind: "sequence", name: "primes", params: { upto: 1000 } } },
@@ -74,6 +74,13 @@ export function LauncherPanel(props: IDockviewPanelProps) {
   return (
     <div className="panel launcher">
       <h2>New tab</h2>
+      <div className="launch-tools">
+        <button className="tool-card" onClick={() => openPropExplorer(props.api.id)}>
+          <b>ⓘ Properties explorer</b>
+          <span className="muted small">Browse and search every property, read how each is calculated, add notes and sections, edit documentation.</span>
+        </button>
+      </div>
+      <h4 className="launch-sub">Explore a collection</h4>
       <div className="presets">
         {PRESETS.map((p) => (
           <button key={p.label} disabled={busy} onClick={() => open(p.spec)}>

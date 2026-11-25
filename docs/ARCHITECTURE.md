@@ -42,11 +42,35 @@ Name: **numlab**. The original `uni` code lives in `legacy/` and was ported into
   - Sub-tabs can be split, tabbed, dragged, or maximized (⤢) to fill the tab.
   - The inner layout is saved in the tab's params.
   - Middle-click closes any tab or sub-tab.
+- **Node graph view** (`frontend/src/views/graph/`):
+  - Shows a bounded subset of nodes (default 150).
+  - Connection rules are formulas in A and B (`frontend/src/formula/expr.ts`). This is a safe compiler with exact BigInt arithmetic. Each rule is directional, bidirectional or undirected, and can keep only the k nearest matches per node.
+  - Layout: rows follow value order, connected nodes group together, and spacing is rotation-safe so nodes never overlap.
+  - Navigation: rotate, pan and zoom with labels kept upright.
+  - Nodes can be dragged. Dropped nodes are pushed clear of others and their positions are saved; "reset N moved" restores the automatic layout.
+  - Hovering a connection explains it: the property values and every evaluated step, e.g. `3 < 4 is true (difference 1)`.
+- **Comparison tabs:**
+  - Right-click a tab → *Compare to* another tab.
+  - Membership is exact: only in A (red), in both, and only in B (green).
+  - A metadata diff compares the sampled statistics of both sides.
+  - Any of these sets (∩, △, A−B, B−A, ∪) opens as an ordinary tab through the `setop` collection kind.
+- **Property documentation:**
+  - Every property has a summary, meaning, calculation, notes and OEIS reference. Defaults are in `modules/integer_docs.py`, and your edits are stored in `prop_docs`.
+  - Hovering a property name for 1.5 s shows a preview card. Its ✎ opens an "edit property" tab, which also shows the definition code (read-only), dependencies and "used by".
+- **Statistics grouping:** clicking a property row shows every distinct value with its objects (`/api/collections/groupby`). Each group can open as a tab.
+- **Graph physics** (`views/graph/physics.ts`, d3-force):
+  1. Several deterministic starting arrangements are each settled.
+  2. The one with the fewest edge crossings is kept.
+  3. A neighbour-swap pass untangles it further.
+  4. The result animates into place.
+  - Cycles are pulled together, and the "value order" slider sets how strongly nodes keep their value rows.
+  - Dragging runs the live simulation.
+  - Hovering a connection colours its A node red and its B node green.
 - **Layout safety:**
   - Every panel has an error boundary.
   - Autosave pauses after any uncaught error.
   - The backend keeps up to 200 earlier layouts, at most one snapshot per 30 s. They are restorable from ⚙ → Layout history.
-- **Tests:** `backend/tests`, 20 tests. They cover the watchdog kill, timeout blame, caching, sieve correctness and known values from number theory.
+- **Tests:** `backend/tests`, 23 tests. They cover the watchdog kill, timeout blame, caching, sieve correctness and known values from number theory.
 
 ---
 
@@ -481,10 +505,72 @@ python-math/
 |---|---|---|
 | **0. Foundations** | Restructure the repo, set up uv + Vite and a wheel/GPU spike (CuPy on sm_120, numba, flint on the chosen Python) | `dev.ps1` serves a blank docked UI, and `/health` reports CPU count + GPU name |
 | **1. Walking skeleton** | Supervisor with heartbeat kill, SQLite store, `integer` class with ~15 ported properties, `explicit`/`range`/`primes` collections, CSV/tiles/number-line views, inspector, split tabs | You can open two primes tabs side by side, click a number and see its properties. A deliberately hung job is killed at 30 s while other tabs stay responsive. |
-| **2. Formulas** | Grammar, scalar plan, tab-scoped properties, Apply all, table view, tab metrics, workspace save/restore | `x mod 4` added in one tab doesn't appear in another until Apply all. A reload restores everything from cache. |
+| **2. Formulas** | Grammar, scalar plan, tab-scoped properties, Apply all, table view, tab metrics, workspace save/restore, **OEIS lookup and import (§14.1, after the feasibility decisions there)** | `x mod 4` added in one tab doesn't appear in another until Apply all. A reload restores everything from cache. |
 | **3. Scale** | Vector and GPU plans, primesieve dense store, batch pool, background fill, filter collections over 10⁸+, canvas views (Ulam spiral) | "primes ≤ 10⁹ where x mod 4 == 1" streams results, and a second run is near-instant |
 | **4. More objects** | rational / real / complex, matrices and linear algebra, polynomials, trees and tree views | You can explore a Collatz tree, and inspecting a matrix shows det, rank and eigenvalues |
 | **5. Polish** | Plots and histograms, export (CSV/Parquet), module hot reload, DuckDB analytics, optional Tauri shell | — |
+
+---
+
+### 14.1 Phase 2 addition: OEIS lookup and import (feasibility reviewed 2026-11-25)
+
+**Goal.**
+- A **"Find in OEIS"** button on a collection tab reports which known sequences contain the tab's terms.
+- Results are cached, so the same terms are never looked up twice.
+- A **tab can be created directly from an OEIS A-number or link** (e.g. `A006577` or `https://oeis.org/A006577`).
+
+**What the review found.** These facts were read from oeis.org on 2026-11-25: robots.txt, the hints page, the JSON format wiki, the EULA and the Download wiki.
+
+- *JSON search exists.* `https://oeis.org/search?q=1,2,3,6,11&fmt=json` returns a **bare JSON array** of entries.
+  - Each entry has `number`, `name`, `data`, `offset`, `keyword`, `formula`, `comment`, `xref` and more.
+  - `data` holds the terms as one comma-separated string.
+  - `q=id:A006577` returns a single entry.
+  - Pagination, page size and result caps are **not documented**.
+- *Matching semantics.* A plain comma list matches only **consecutive** terms. `subseq:` matches terms in order but not necessarily adjacent. `signed:` and `seq:` control how signs are treated. OEIS recommends entering about 6 terms, starting from the second term, and removing common factors first.
+- **Blocker for the naive design.** robots.txt has `User-Agent: *` → `Disallow: /search` and `Crawl-Delay: 10`. The JSON search endpoint is under `/search`, so an app that calls it automatically goes against the site's stated robots policy. Nothing on the pages exempts API use, and no rate limits are published. *Calling `/search` from the app is therefore not the plan.*
+- *Allowed paths.* Sequence pages (`/A006577`) and b-files (`/A006577/b006577.txt`, a "Table of n, a(n)") are **not** disallowed. Crawl-Delay 10 still applies (seconds, by convention). The b-file format has not been verified yet.
+- *Bulk data is offered for download.*
+  - `https://oeis.org/stripped.gz` has one sequence per line: the A-number, then comma-separated terms. It is about 61 MB unzipped.
+  - `https://oeis.org/names.gz` has one name per line. It is about 31 MB unzipped.
+  - The GitHub repo `oeis/oeisdata` holds the full content plus incremental updates.
+  - How often the gz files are refreshed is **not stated**. The headers shown on the wiki dated from 2023.
+- *License.*
+  - OEIS data is **CC BY-SA 4.0**.
+  - Attribution must credit *The On-Line Encyclopedia of Integer Sequences* and link to `https://oeis.org/` or the specific sequence, for example `https://oeis.org/A000108`.
+  - OEIS can change the EULA without notice.
+
+**Proposed design, based on those findings.**
+1. **Local index instead of live search.**
+   - On first use, the app asks you before downloading `stripped.gz` and `names.gz`, showing their size and source. They are stored under `data/oeis/` and refreshed on demand, at most monthly. The OEIS gzips' refresh schedule isn't published; switching to `oeisdata` is a possible improvement later.
+   - A local index is built over about 400k sequences, for example an n-gram index of consecutive 3-term windows mapping to sequence and position.
+   - Lookups then run entirely offline in a batch-pool job. They support *consecutive* matching (the OEIS default), *subsequence* matching, matching after removing common factors, and an option to ignore signs.
+2. **Result cache.** Matches are keyed by a hash of the normalized term list plus the match mode and the index version, and stored in SQLite. This makes repeat lookups instant and costs nothing at oeis.org.
+3. **Sequence details on demand only.**
+   - When you open a match, the name comes from `names.gz`.
+   - Only an explicit "fetch more terms" action downloads the b-file from the allowed path. At most one request goes out every 10 s, with a descriptive User-Agent, and every file is cached forever.
+   - No requests are made to `/search`.
+4. **Tab from an A-number.** This adds a new `oeis` collection kind (`{kind: "oeis", id: "A006577"}`).
+   - Terms come from the local `stripped` data, or from the b-file once fetched.
+   - The tab title links to `https://oeis.org/A006577` with the required attribution.
+   - Each term is an ordinary `integer` object, so every view and property works on it.
+5. **UI.**
+   - "Find in OEIS" sends the current page's terms, or the first N terms of the set.
+   - The results list shows the A-number, name and a match preview with the matching terms highlighted, plus an "open as tab" button.
+   - The comparison view gains "compare with A######".
+   - Property docs already store an OEIS reference per property. Those links become clickable imports.
+
+**Decision (2026-11-25):**
+- Offline only: the app makes **no calls to the OEIS search/API**.
+- The local bulk download is approved. It is a single fetch of the published `stripped.gz` / `names.gz` files, which `robots.txt` does not disallow, run only when you ask for it or approve a refresh.
+- Extra terms come from the downloaded data only. If more are wanted later, use the `oeisdata` repository rather than per-sequence b-file requests.
+
+**Why it is small.** `stripped.gz` holds only each sequence's *data line*, the first few dozen terms that OEIS stores in its `data` field (a few hundred characters). It leaves out comments, formulas, programs, references and long b-file term lists. About 400k sequences × roughly 150 bytes ≈ 60 MB uncompressed, and the gzip is several times smaller. That data line is exactly what OEIS's own search matches against, so it is enough for lookup. The full content, with b-files of up to tens of thousands of terms per sequence, is much larger and lives in `oeisdata`. Its size is unverified.
+
+**Feasibility verdict.** This is feasible as long as the app doesn't call OEIS search directly. Open decisions before implementation:
+- Are you comfortable with an approximately 60 + 30 MB bulk download (plus index) stored locally?
+- Should we use the stripped gz files or the `oeisdata` git repository (fresher, much larger)?
+- The b-file format needs verifying.
+- Should a polite live search be allowed for queries the local index can't answer? If so, it would be opt-in and would require confirming the robots.txt question with the OEIS Foundation first.
 
 ---
 

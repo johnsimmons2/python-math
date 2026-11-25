@@ -16,7 +16,7 @@ from numlab.api.scans import Scanner
 from numlab.api.services import CollectionService, ComputeService, Hub, Objects, UserError, job_listener
 from numlab.core.expr import ExprError, SizeError
 from numlab.core.numbers import to_wire
-from numlab.core.registry import REGISTRY
+from numlab.core.registry import DOC_FIELDS, REGISTRY, default_doc
 from numlab.engine.supervisor import JobError, Supervisor
 from numlab.modules import load_all
 from numlab.settings import DEFAULT_DATA_DIR, Settings
@@ -56,6 +56,14 @@ class WindowIn(SpecIn):
 class StatsIn(SpecIn):
     props: list[str] | None = None
     scope: str = "page"  # page | all
+    offset: int = 0
+    limit: int = 500
+    sample: int = 10_000
+
+
+class GroupIn(SpecIn):
+    prop: str
+    scope: str = "page"
     offset: int = 0
     limit: int = 500
     sample: int = 10_000
@@ -197,6 +205,17 @@ def create_app(data_dir=None, settings_override: dict | None = None) -> FastAPI:
             **membership,
         }
 
+    @app.post("/api/collections/groupby")
+    async def groupby(body: GroupIn):
+        spec = S.collections.normalize(body.spec)
+        if body.prop not in REGISTRY.props[spec["cls"]]:
+            raise UserError(f"unknown property {body.prop}")
+        if body.scope not in ("page", "all"):
+            raise UserError("scope must be page or all")
+        return await S.collections.scanner.groupby(
+            spec, body.prop, body.scope, body.offset, min(body.limit, 20_000), max(100, min(body.sample, 200_000)), body.owner
+        )
+
     @app.post("/api/collections/stats")
     async def stats(body: StatsIn):
         spec = S.collections.normalize(body.spec)
@@ -219,6 +238,77 @@ def create_app(data_dir=None, settings_override: dict | None = None) -> FastAPI:
         vals = await S.collections.window(spec, offset, limit, body.owner)
         items = await asyncio.to_thread(lambda: [S.objects.wire_item(spec["cls"], n) for n in vals])
         return {"length": length, "offset": offset, "items": items}
+
+    # ------------------------------------------------------------------ property documentation
+    def _prop_doc(cls: str, name: str) -> dict:
+        import inspect
+        import textwrap
+
+        try:
+            p = REGISTRY.prop(cls, name)
+        except KeyError as e:
+            raise HTTPException(404, str(e)) from None
+        defaults = default_doc(cls, name)
+        stored = S.store.get_prop_doc(cls, name)
+        override, updated = stored if stored else ({}, None)
+        try:
+            code = textwrap.dedent(inspect.getsource(p.func))
+        except (OSError, TypeError):
+            code = None
+        defaults = {**defaults, "extra": []}
+        return {
+            "meta": p.meta(),
+            "defaults": defaults,
+            "doc": {**defaults, **override},
+            "edited": sorted(override),
+            "updated_at": updated,
+            "code": code,
+            "module": getattr(p.func, "__module__", None),
+            "used_by": sorted(REGISTRY.dependents(cls, name) - {name}),
+        }
+
+    @app.get("/api/props/{cls}")
+    def all_prop_docs(cls: str):
+        if cls not in REGISTRY.props:
+            raise HTTPException(404, f"unknown class {cls}")
+        return {"docs": [_prop_doc(cls, n) for n in REGISTRY.prop_names(cls)]}
+
+    @app.get("/api/props/{cls}/{name}")
+    def get_prop_doc(cls: str, name: str):
+        return _prop_doc(cls, name)
+
+    @app.put("/api/props/{cls}/{name}")
+    def put_prop_doc(cls: str, name: str, body: dict):
+        defaults = _prop_doc(cls, name)["defaults"]
+        stored = S.store.get_prop_doc(cls, name)
+        override = dict(stored[0]) if stored else {}  # fields not in the request keep their edits
+        for f in DOC_FIELDS:
+            if f in body:
+                v = body[f]
+                if not isinstance(v, str):
+                    raise UserError(f"{f} must be text")
+                if v != defaults[f]:
+                    override[f] = v
+                else:
+                    override.pop(f, None)
+        if "extra" in body:
+            extra = body["extra"]
+            if not isinstance(extra, list) or not all(
+                isinstance(x, dict) and isinstance(x.get("title"), str) and isinstance(x.get("body"), str) for x in extra
+            ):
+                raise UserError("extra must be a list of {title, body} sections")
+            extra = [{"title": x["title"], "body": x["body"]} for x in extra if x["title"].strip() or x["body"].strip()]
+            if extra:
+                override["extra"] = extra
+            else:
+                override.pop("extra", None)
+        S.store.put_prop_doc(cls, name, override)
+        return _prop_doc(cls, name)
+
+    @app.delete("/api/props/{cls}/{name}")
+    def reset_prop_doc(cls: str, name: str):
+        S.store.put_prop_doc(cls, name, {})
+        return _prop_doc(cls, name)
 
     # ------------------------------------------------------------------ objects & values
     @app.post("/api/values")

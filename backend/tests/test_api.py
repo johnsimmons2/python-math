@@ -139,3 +139,61 @@ def test_compare_and_setops(client):
         assert d["length"] == n, (op, d)
     w = client.post("/api/collections/window", json={"spec": {"kind": "setop", "op": "xor", "a": primes, "b": odds}, "limit": 5}).json()
     assert [i["v"] for i in w["items"]] == [1, 2, 9, 15, 21]
+
+
+
+
+
+
+
+def test_property_docs(client):
+
+    d = client.get("/api/props/integer/euler_phi").json()
+
+    assert d["doc"]["summary"].startswith("φ(n)") and d["doc"]["oeis"] == "A000010"
+
+    assert "def euler_phi" in d["code"] and d["edited"] == []
+
+    assert "factorization" in d["meta"]["deps"]
+
+    assert "abundance" in client.get("/api/props/integer/divisor_sum").json()["used_by"]
+
+    d = client.put("/api/props/integer/euler_phi", json={"notes": "my note", "summary": d["doc"]["summary"]}).json()
+
+    assert d["doc"]["notes"] == "my note" and d["edited"] == ["notes"]
+
+    d = client.put("/api/props/integer/euler_phi", json={"extra": [{"title": "History", "body": "Euler, 1763."}, {"title": "", "body": ""}]}).json()
+    assert d["doc"]["extra"] == [{"title": "History", "body": "Euler, 1763."}] and d["edited"] == ["extra", "notes"]  # notes edit kept
+    assert client.put("/api/props/integer/euler_phi", json={"extra": "nope"}).status_code == 422
+    d = client.delete("/api/props/integer/euler_phi").json()
+
+    assert d["doc"]["notes"] == "" and d["edited"] == []
+
+    assert client.get("/api/props/integer/nope").status_code == 404
+
+    # every built-in property has a written summary
+
+    for p in client.get("/api/meta").json()["props"]["integer"]:
+
+        assert client.get(f"/api/props/integer/{p['name']}").json()["doc"]["summary"]
+
+
+def test_groupby(client):
+    spec = {"kind": "range", "start": 1, "stop": 60}
+    r = client.post("/api/collections/groupby", json={"spec": spec, "prop": "digital_root", "scope": "all"}).json()
+    assert r["distinct"] == 9 and r["scanned"] == 60
+    assert [g["value"] for g in r["groups"]] == list(range(1, 10))
+    g9 = r["groups"][8]
+    assert g9["count"] == 6 and [i["v"] for i in g9["items"]] == [9, 18, 27, 36, 45, 54]
+    r = client.post("/api/collections/groupby", json={"spec": spec, "prop": "largest_prime_factor", "scope": "all"}).json()
+    assert r["groups"][-1]["undefined"] and [i["v"] for i in r["groups"][-1]["items"]] == [1]
+    r = client.post("/api/collections/groupby", json={"spec": spec, "prop": "is_prime", "scope": "page", "limit": 10}).json()
+    assert [(g["value"], g["count"]) for g in r["groups"]] == [(False, 6), (True, 4)]
+
+
+def test_all_prop_docs(client):
+    docs = client.get("/api/props/integer").json()["docs"]
+    names = [d["meta"]["name"] for d in docs]
+    assert len(docs) == len(client.get("/api/meta").json()["props"]["integer"]) and "euler_phi" in names
+    assert all(d["doc"]["summary"] and d["code"] for d in docs)
+    assert client.get("/api/props/nope").status_code == 404

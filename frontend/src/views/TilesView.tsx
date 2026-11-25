@@ -5,32 +5,33 @@ import { isError, shortText, type Wire } from "../api/wire";
 import type { ViewProps } from ".";
 import { tileCss, tileNumCss, type Row } from "./rules";
 import { usePanZoom } from "./usePanZoom";
+import { PropHover } from "../components/PropLabel";
 
 const TW = 76; // tile width in the single-row layout (unscaled)
 const GAP = 6;
 
-function SubTile({ meta, v }: { meta: PropMeta; v: Wire | undefined }) {
+function SubTile({ cls, meta, v }: { cls: string; meta: PropMeta; v: Wire | undefined }) {
   let text: string;
-  let cls = "";
+  let klass = "";
   if (v === undefined) {
     text = "…";
-    cls = "pending";
+    klass = "pending";
   } else if (isError(v)) {
     text = "—";
-    cls = "na";
+    klass = "na";
   } else if (v === true) {
     text = "✓";
-    cls = "yes";
+    klass = "yes";
   } else if (v === false) {
     text = "·";
-    cls = "no";
+    klass = "no";
   } else if (Array.isArray(v)) {
     text = meta.result_type === "factorization" ? `${v.length}p` : `[${v.length}]`;
   } else text = shortText(v, 7);
   return (
-    <span className={`subtile ${cls}`} title={`${meta.label}: ${v === undefined ? "computing…" : shortText(v as Wire, 60)}`}>
+    <PropHover as="span" cls={cls} name={meta.name} className={`subtile ${klass}`} title={`${meta.label}: ${v === undefined ? "computing…" : shortText(v as Wire, 60)}`}>
       {text}
-    </span>
+    </PropHover>
   );
 }
 
@@ -49,7 +50,7 @@ function Tile({ row, cls, selected, tileProps, onSelect, style }: { row: Row; cl
       {tileProps.length > 0 && (
         <span className="subtiles">
           {tileProps.map((m) => (
-            <SubTile key={m.name} meta={m} v={rec?.[m.name]} />
+            <SubTile key={m.name} cls={cls} meta={m} v={rec?.[m.name]} />
           ))}
         </span>
       )}

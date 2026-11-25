@@ -59,6 +59,13 @@ CREATE TABLE IF NOT EXISTS workspace_history (
     state TEXT NOT NULL,
     saved_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS prop_docs (
+    cls TEXT NOT NULL,
+    name TEXT NOT NULL,
+    doc TEXT NOT NULL,
+    updated_at REAL NOT NULL,
+    PRIMARY KEY (cls, name)
+);
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -260,6 +267,20 @@ class Store:
             return False
         self.put_workspace(ws_id, ws_id, json.loads(r[0]))
         return True
+
+    def get_prop_doc(self, cls: str, name: str) -> tuple[dict, float] | None:
+        r = self._conn().execute("SELECT doc, updated_at FROM prop_docs WHERE cls=? AND name=?", (cls, name)).fetchone()
+        return (json.loads(r[0]), r[1]) if r else None
+
+    def put_prop_doc(self, cls: str, name: str, doc: dict):
+        if doc:
+            self._write(
+                "INSERT OR REPLACE INTO prop_docs(cls, name, doc, updated_at) VALUES (?,?,?,?)",
+                [(cls, name, json.dumps(doc), time.time())],
+                wait=True,
+            )
+        else:
+            self._write("DELETE FROM prop_docs WHERE cls=? AND name=?", [(cls, name)], wait=True)
 
     def get_settings(self) -> dict:
         return {k: json.loads(v) for k, v in self._conn().execute("SELECT key, value FROM settings")}

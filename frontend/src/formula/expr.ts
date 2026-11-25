@@ -26,7 +26,7 @@ export function toVal(w: Wire | undefined): Val {
 }
 
 // ------------------------------------------------------------------ tokenizer
-type Tok = { t: "num" | "name" | "op" | "eof"; v: string; pos: number };
+type Tok = { t: "num" | "name" | "op" | "eof"; v: string; pos: number; end: number };
 const OPS = ["==", "!=", "<=", ">=", "//", "**", "≤", "≥", "≠", "+", "-", "*", "/", "%", "^", "<", ">", "=", "(", ")", ",", ".", "!", "|"];
 
 function tokenize(src: string): Tok[] {
@@ -40,22 +40,22 @@ function tokenize(src: string): Tok[] {
     }
     const num = /^(\d[\d_]*(?:\.\d+)?(?:[eE][+-]?\d+)?)/.exec(src.slice(i));
     if (num) {
-      out.push({ t: "num", v: num[1].replace(/_/g, ""), pos: i });
+      out.push({ t: "num", v: num[1].replace(/_/g, ""), pos: i, end: i + num[1].length });
       i += num[1].length;
       continue;
     }
     const name = /^[A-Za-z_][A-Za-z0-9_]*/.exec(src.slice(i));
     if (name) {
-      out.push({ t: "name", v: name[0], pos: i });
+      out.push({ t: "name", v: name[0], pos: i, end: i + name[0].length });
       i += name[0].length;
       continue;
     }
     const op = OPS.find((o) => src.startsWith(o, i));
     if (!op) throw new FormulaError(`unexpected character '${c}'`, i);
-    out.push({ t: "op", v: op, pos: i });
+    out.push({ t: "op", v: op, pos: i, end: i + op.length });
     i += op.length;
   }
-  out.push({ t: "eof", v: "", pos: src.length });
+  out.push({ t: "eof", v: "", pos: src.length, end: src.length });
   return out;
 }
 
@@ -145,6 +145,32 @@ const FUNCS: Record<string, (args: Val[]) => Val> = {
 };
 export const FUNCTION_NAMES = Object.keys(FUNCS);
 
+// ------------------------------------------------------------------ explain (trace) mode
+export type TraceEntry = { kind: "prop" | "cmp" | "arith" | "call"; text: string; value: Val; detail?: string };
+let tracing: TraceEntry[] | null = null;
+
+/** Evaluate once while recording every sub-step (for "why is this true?" explanations). */
+export function explain(c: Compiled, env: Env): { value: Val; steps: TraceEntry[] } {
+  tracing = [];
+  try {
+    const value = c.fn(env);
+    return { value, steps: tracing };
+  } finally {
+    tracing = null;
+  }
+}
+
+export function show(v: Val, max = 24): string {
+  if (v === undefined) return "undefined";
+  if (typeof v === "bigint") {
+    const s = v.toString();
+    return s.length <= max ? s : `${s.slice(0, 6)}…${s.slice(-4)} (${s.replace("-", "").length} digits)`;
+  }
+  if (typeof v === "number") return String(+v.toPrecision(10));
+  if (Array.isArray(v)) return `[${v.slice(0, 8).map((x) => show(x, 12)).join(", ")}${v.length > 8 ? ", …" : ""}]`;
+  return String(v);
+}
+
 // ------------------------------------------------------------------ parser -> closures
 type Node = (env: Env) => Val;
 
@@ -157,6 +183,7 @@ export function compile(src: string, opts: { vars: string[]; knownProps?: Set<st
   const next = () => toks[p++];
   const isOp = (v: string) => peek().t === "op" && peek().v === v;
   const isWord = (v: string) => peek().t === "name" && peek().v === v;
+  const span = (start: number) => src.slice(start, toks[p - 1].end).trim();
   const expect = (v: string) => {
     if (!isOp(v)) throw new FormulaError(`expected '${v}'`, peek().pos);
     next();
@@ -190,12 +217,16 @@ export function compile(src: string, opts: { vars: string[]; knownProps?: Set<st
   };
   const CMP: Record<string, string> = { "==": "==", "=": "==", "!=": "!=", "≠": "!=", "<": "<", "<=": "<=", "≤": "<=", ">": ">", ">=": ">=", "≥": ">=" };
   const comparison = (): Node => {
+    const start = peek().pos;
     const first = add();
     const parts: [string, Node][] = [];
     while (peek().t === "op" && CMP[peek().v]) parts.push([CMP[next().v], add()]);
     if (!parts.length) return first;
+    const text = span(start);
     return (e) => {
       let left = first(e);
+      const detail: string[] = [];
+      let result = true;
       for (const [op, rn] of parts) {
         const right = rn(e);
         let ok: boolean;
@@ -205,27 +236,46 @@ export function compile(src: string, opts: { vars: string[]; knownProps?: Set<st
           const c = cmp(left, right);
           ok = c !== null && (op === "<" ? c < 0 : op === "<=" ? c <= 0 : op === ">" ? c > 0 : c >= 0);
         }
-        if (!ok) return false;
+        if (tracing) {
+          const diff = isNum(left) && isNum(right) ? arith("-", right, left) : undefined;
+          detail.push(`${show(left)} ${op} ${show(right)} is ${ok}${diff !== undefined ? ` (difference ${show(diff)})` : ""}`);
+        }
+        if (!ok) {
+          result = false;
+          if (!tracing) return false;
+          break;
+        }
         left = right;
       }
-      return true;
+      if (tracing) tracing.push({ kind: "cmp", text, value: result, detail: detail.join("; ") });
+      return result;
+    };
+  };
+  const traceArith = (start: number, op: string, a: Node, b: Node): Node => {
+    const text = span(start);
+    return (e) => {
+      const v = arith(op, a(e), b(e));
+      if (tracing) tracing.push({ kind: "arith", text, value: v });
+      return v;
     };
   };
   const add = (): Node => {
+    const start = peek().pos;
     let l = mul();
     while (isOp("+") || isOp("-")) {
       const op = next().v, a = l, b = mul();
-      l = (e) => arith(op, a(e), b(e));
+      l = traceArith(start, op, a, b);
     }
     return l;
   };
   const mul = (): Node => {
+    const start = peek().pos;
     let l = unary();
     while (isOp("*") || isOp("/") || isOp("//") || isOp("%") || isWord("mod")) {
       let op = next().v;
       if (op === "%") op = "mod";
       const a = l, b = unary();
-      l = (e) => arith(op, a(e), b(e));
+      l = traceArith(start, op, a, b);
     }
     return l;
   };
@@ -242,11 +292,12 @@ export function compile(src: string, opts: { vars: string[]; knownProps?: Set<st
     return power();
   };
   const power = (): Node => {
+    const start = peek().pos;
     const base = postfix();
     if (isOp("^") || isOp("**")) {
       next();
       const ex = unary();
-      return (e) => arith("^", base(e), ex(e));
+      return traceArith(start, "^", base, ex);
     }
     return base;
   };
@@ -294,7 +345,12 @@ export function compile(src: string, opts: { vars: string[]; knownProps?: Set<st
           }
         }
         expect(")");
-        return (e) => f(args.map((a) => a(e)));
+        const text = span(tk.pos);
+        return (e) => {
+          const v = f(args.map((a) => a(e)));
+          if (tracing) tracing.push({ kind: "call", text, value: v });
+          return v;
+        };
       }
       if (!opts.vars.includes(tk.v))
         throw new FormulaError(`unknown name '${tk.v}' (use ${opts.vars.join(" or ")}, e.g. ${opts.vars[0]}.digit_sum)`, tk.pos);
@@ -309,7 +365,12 @@ export function compile(src: string, opts: { vars: string[]; knownProps?: Set<st
         if (prop === "value") return (e) => e[name].v;
         if (opts.knownProps && !opts.knownProps.has(prop)) throw new FormulaError(`unknown property '${prop}'`, pt.pos);
         props.add(prop);
-        return (e) => e[name].props[prop];
+        const text = `${name}.${prop}`;
+        return (e) => {
+          const v = e[name].props[prop];
+          if (tracing) tracing.push({ kind: "prop", text, value: v });
+          return v;
+        };
       }
       return (e) => e[name].v;
     }

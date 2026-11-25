@@ -6,6 +6,8 @@ import { guarded } from "./components/ErrorBoundary";
 import { JobsBar } from "./components/JobsBar";
 import { CollectionTab } from "./panels/CollectionTab";
 import { CompareTab } from "./panels/CompareTab";
+import { PropDocTab } from "./panels/PropDocTab";
+import { PropExplorer } from "./panels/PropExplorer";
 import { InspectorPanel } from "./panels/InspectorPanel";
 import { LauncherPanel } from "./panels/LauncherPanel";
 import { ClosableTab } from "./panels/tabs";
@@ -16,6 +18,8 @@ const components = {
   collection: guarded(CollectionTab, "collection tab"),
   inspector: guarded(InspectorPanel, "inspector"),
   compare: guarded(CompareTab, "comparison"),
+  propdoc: guarded(PropDocTab, "property page"),
+  propexplorer: guarded(PropExplorer, "properties explorer"),
 };
 
 function GroupActions(props: IDockviewHeaderActionsProps) {

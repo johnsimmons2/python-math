@@ -7,6 +7,7 @@ import { useApp } from "../api/live";
 import { shortText, type Item, type Wire } from "../api/wire";
 import { fmt } from "../components/Charts";
 import { IntView } from "../components/NumberView";
+import { PropHover, PropLabel } from "../components/PropLabel";
 import { wireKey } from "../views/rules";
 import { openCollection, scheduleSave, type CompareParams } from "../workspace";
 
@@ -136,7 +137,8 @@ export function CompareTab(props: IDockviewPanelProps<CompareParams>) {
         .filter((r): r is NonNullable<typeof r> => !!r && (!onlyDiff || r.a.length + r.b.length > 0))
     : [];
 
-  const label = (n: string) => byName[n]?.label ?? n;
+  const label = (n: string) => <PropLabel cls={cls} name={n}>{byName[n]?.label ?? n}</PropLabel>;
+  const plain = (n: string) => <span className="prop-label">{byName[n]?.label ?? n}</span>;
 
   return (
     <div className="panel compare">
@@ -250,12 +252,12 @@ export function CompareTab(props: IDockviewPanelProps<CompareParams>) {
                 <thead><tr><th>property</th><th className="only-a">A</th><th className="only-b">B</th><th>B − A</th></tr></thead>
                 <tbody>
                   {bools.map((r) => (
-                    <tr key={r.n}>
-                      <td>{label(r.n)}</td>
+                    <PropHover as="tr" cls={cls} name={r.n} key={r.n}>
+                      <td>{plain(r.n)}</td>
                       <td><span className="share a"><span style={{ width: `${r.fa * 100}%` }} /></span> {(r.fa * 100).toFixed(1)}%</td>
                       <td><span className="share b"><span style={{ width: `${r.fb * 100}%` }} /></span> {(r.fb * 100).toFixed(1)}%</td>
                       <td className={r.d > 0 ? "only-b" : r.d < 0 ? "only-a" : ""}>{r.d > 0 ? "+" : ""}{(r.d * 100).toFixed(1)} pp</td>
-                    </tr>
+                    </PropHover>
                   ))}
                   {!bools.length && <tr><td colSpan={4} className="muted">no differences</td></tr>}
                 </tbody>
@@ -268,14 +270,14 @@ export function CompareTab(props: IDockviewPanelProps<CompareParams>) {
                 <thead><tr><th>property</th><th>min A / B</th><th>median A / B</th><th>mean A / B</th><th>max A / B</th></tr></thead>
                 <tbody>
                   {nums.map((r) => (
-                    <tr key={r.n}>
-                      <td>{label(r.n)}{r.of && <span className="muted small"> ({r.of})</span>}</td>
+                    <PropHover as="tr" cls={cls} name={r.n} key={r.n}>
+                      <td>{plain(r.n)}{r.of && <span className="muted small"> ({r.of})</span>}</td>
                       {(["min", "median", "mean", "max"] as const).map((k) => (
                         <td key={k} className={wireKey(r.x[k]) !== wireKey(r.y[k]) ? "differs" : ""}>
                           <span className="only-a"><Num w={r.x[k]} /></span> / <span className="only-b"><Num w={r.y[k]} /></span>
                         </td>
                       ))}
-                    </tr>
+                    </PropHover>
                   ))}
                   {!nums.length && <tr><td colSpan={5} className="muted">no differences</td></tr>}
                 </tbody>
@@ -288,8 +290,8 @@ export function CompareTab(props: IDockviewPanelProps<CompareParams>) {
               <table className="stats-table cmp">
                 <tbody>
                   {sets.map((r) => (
-                    <tr key={r.n}>
-                      <td>{label(r.n)}</td>
+                    <PropHover as="tr" cls={cls} name={r.n} key={r.n}>
+                      <td>{plain(r.n)}</td>
                       <td>
                         <div className="preview">
                           {r.a.map((v) => <span key={"a" + wireKey(v)} className="chip only-a">{shortText(v, 12)}</span>)}
@@ -297,7 +299,7 @@ export function CompareTab(props: IDockviewPanelProps<CompareParams>) {
                           {r.both.map((v) => <span key={"c" + wireKey(v)} className="chip">{shortText(v, 12)}</span>)}
                         </div>
                       </td>
-                    </tr>
+                    </PropHover>
                   ))}
                   {!sets.length && <tr><td colSpan={2} className="muted">no differences</td></tr>}
                 </tbody>

@@ -5,6 +5,7 @@ import { requestValues, useApp, useObjectValues } from "../api/live";
 import { isError, type Wire } from "../api/wire";
 import { IntView, ValueView } from "../components/NumberView";
 import { SubsetDialog } from "../components/SubsetDialog";
+import { PropHover } from "../components/PropLabel";
 import type { InspectorParams } from "../workspace";
 
 function Details({ p }: { p: PropMeta }) {
@@ -90,7 +91,7 @@ export function InspectorPanel(props: IDockviewPanelProps<InspectorParams>) {
             + formula
           </button>
         </div>
-        <div className="muted small hint-line">hover: enlarge matching objects in the list · click: details · Ctrl+click: objects with this value</div>
+        <div className="muted small hint-line">hover: enlarge matching objects · hold 1.5 s: explanation · click: details · Ctrl+click: objects with this value</div>
       </div>
       <div className="insp-body">
         {groups.map(([group, ps]) => {
@@ -104,14 +105,17 @@ export function InspectorPanel(props: IDockviewPanelProps<InspectorParams>) {
                 const v = rec?.[p.name];
                 return (
                   <div key={p.name}>
-                    <div
+                    <PropHover
+                      as="div"
+                      cls={cls}
+                      name={p.name}
                       className={`prop-row ${open === p.name ? "open" : ""}`}
                       onMouseEnter={() => enter(p)}
                       onMouseLeave={leave}
-                      onClick={(e) => click(p, e)}
+                      onClick={(e: React.MouseEvent) => click(p, e)}
                     >
                       <span className="prop-name">
-                        {p.label}
+                        <span className="prop-label">{p.label}</span>
                         {p.cost === "expensive" && <span className="cost">⏱</span>}
                       </span>
                       <span className="prop-val" onClick={(e) => (e.target as HTMLElement).closest("button") && e.stopPropagation()}>
@@ -122,7 +126,7 @@ export function InspectorPanel(props: IDockviewPanelProps<InspectorParams>) {
                           </button>
                         )}
                       </span>
-                    </div>
+                    </PropHover>
                     {open === p.name && <Details p={p} />}
                   </div>
                 );
@@ -134,19 +138,22 @@ export function InspectorPanel(props: IDockviewPanelProps<InspectorParams>) {
                     const cls2 =
                       v === undefined ? "pending" : v === true ? "true" : v === false ? "false" : isError(v) && v.kind === "guard" ? "na" : "err";
                     return (
-                      <span
+                      <PropHover
+                        as="span"
+                        cls={cls}
+                        name={p.name}
                         key={p.name}
                         className={`flag ${cls2} ${open === p.name ? "open" : ""}`}
-                        title={`${p.description}${isError(v) ? `\n${v.$error}` : ""}`}
+                        title={isError(v) ? v.$error : undefined}
                         onMouseEnter={() => enter(p)}
                         onMouseLeave={leave}
-                        onClick={(e) => {
+                        onClick={(e: React.MouseEvent) => {
                           if (isError(v) && v.kind !== "guard" && !e.ctrlKey) retry(p.name);
                           else click(p, e);
                         }}
                       >
                         {p.label}
-                      </span>
+                      </PropHover>
                     );
                   })}
                 </div>

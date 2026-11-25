@@ -3,6 +3,7 @@ import { api, type CollectionSpec } from "../api/client";
 import { useApp } from "../api/live";
 import type { Item } from "../api/wire";
 import { RulesEditor } from "../components/RulesEditor";
+import { PropHover } from "../components/PropLabel";
 import { viewsFor } from "../views";
 import { activeRules, ruleToCond, useRows, type Rule } from "../views/rules";
 import { StatsView } from "../views/StatsView";
@@ -131,7 +132,7 @@ export function CollectionPanel() {
                       </div>
                       <div className="props-pop-list">
                         {propMeta.map((m) => (
-                          <label key={m.name} title={m.description}>
+                          <PropHover as="label" cls={cls} name={m.name} key={m.name}>
                             <input
                               type="checkbox"
                               checked={tileProps.includes(m.name)}
@@ -141,9 +142,9 @@ export function CollectionPanel() {
                                 })
                               }
                             />
-                            {m.label}
+                            <span className="prop-label">{m.label}</span>
                             {m.cost === "expensive" && <span className="cost">⏱</span>}
-                          </label>
+                          </PropHover>
                         ))}
                       </div>
                     </div>

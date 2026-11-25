@@ -16,8 +16,13 @@ import { InspectorPanel } from "./InspectorPanel";
 import { ClosableTab, FixedTab, InnerGroupActions } from "./tabs";
 import { TabContext } from "./tabContext";
 import { guarded } from "../components/ErrorBoundary";
+import { GraphInfoPanel } from "../views/graph/GraphInfoPanel";
 
-const innerComponents = { view: guarded(CollectionPanel, "list view"), inspector: guarded(InspectorPanel, "inspector") };
+const innerComponents = {
+  view: guarded(CollectionPanel, "list view"),
+  inspector: guarded(InspectorPanel, "inspector"),
+  graphinfo: guarded(GraphInfoPanel, "graph info"),
+};
 const innerTabs = { fixed: FixedTab, closable: ClosableTab };
 
 export function CollectionTab(props: IDockviewPanelProps<CollectionParams>) {
