@@ -16,12 +16,29 @@ from operator import mul
 import flint
 import gmpy2
 
-from numlab.core.registry import GuardError, object_class, prop
+from numlab.core.registry import GuardError, LimitError, object_class, prop, setting
 from numlab.engine.context import Ticker, tick
 
 object_class("integer", "Integer", "Arbitrary-size integers")
 
 PROVEN_PRIME_DIGITS = 300  # above this, primality is BPSW-probable (no known counterexample)
+
+# Size guards (Options → Size guards). A guard names its setting, and its result is never
+# cached, so raising the limit recomputes the value.
+ARMSTRONG_DIGITS = setting("guards.armstrong_max_digits", "int", 10_000, min=1, max=10**8, unit="digits",
+                           label="Armstrong check: max digits", description="Largest number of digits for which the Armstrong (narcissistic) test runs.")
+PRIME_PI_MAX = setting("guards.prime_pi_max_n", "int", 10**9, min=10, max=10**13, label="π(n): largest n",
+                       description="π(n) is computed for n up to this value.")
+PRIME_COORD_MAX = setting("guards.prime_coordinates_max_prime", "int", 10**7, min=2, max=10**10,
+                          label="Prime coordinates: largest prime", description="Prime coordinates are listed when the largest prime factor is at most this (the vector has one entry per prime up to it).")
+DIVISOR_CAP = setting("guards.divisor_list_cap", "int", 100_000, min=1, max=10**8, unit="divisors",
+                      label="Divisor list cap", description="Divisors are listed only when there are at most this many.")
+SEMIPERFECT_MAX = setting("guards.semiperfect_max_n", "int", 10**8, min=1, max=10**10, label="Semiperfect check: largest n",
+                          description="The subset-sum check for semiperfect (and so weird) numbers runs for n up to this value; it needs about n bits of memory.")
+
+
+def _limit(what: str, cap: int, label: str):
+    raise LimitError(f"{what}; the limit is {cap:,} (Options → Size guards → {label})")
 
 
 def _positive(n: int, what: str = "this property"):
@@ -66,8 +83,8 @@ def is_armstrong(n, p):
     if n < 0:
         return False
     s = _digits(n)
-    if len(s) > 10_000:
-        raise GuardError("only checked up to 10,000 digits")
+    if len(s) > ARMSTRONG_DIGITS.value:
+        _limit(f"{len(s):,} digits", ARMSTRONG_DIGITS.value, "Armstrong check: max digits")
     k = len(s)
     return sum(s.count(str(d)) * d**k for d in range(1, 10)) == n
 
@@ -206,8 +223,8 @@ def prev_prime(n, p):
 def prime_pi(n, p):
     if n < 2:
         return 0
-    if n > 10**9:
-        raise GuardError("π(n) is computed for n ≤ 10^9 for now")
+    if n > PRIME_PI_MAX.value:
+        _limit("n is too large for π(n)", PRIME_PI_MAX.value, "π(n): largest n")
     import sympy
 
     tick()
@@ -221,8 +238,8 @@ def prime_coordinates(n, p):
     if not f:
         return []
     top = f[-1][0]
-    if top > 10**7:
-        raise GuardError("largest prime factor above 10^7")
+    if top > PRIME_COORD_MAX.value:
+        _limit(f"largest prime factor {top:,}", PRIME_COORD_MAX.value, "Prime coordinates: largest prime")
     import sympy
 
     exps = dict(f)
@@ -266,9 +283,9 @@ def euler_phi(n, p):
 
 @prop("integer", result_type="int_list", cost="moderate", group="Divisors", deps=["factorization", "divisor_count"])
 def divisors(n, p):
-    """All divisors, ascending (computed when there are at most 100,000)."""
-    if p.divisor_count > 100_000:
-        raise GuardError(f"{p.divisor_count:,} divisors; listing is capped at 100,000")
+    """All divisors, ascending (listed up to the divisor cap in Options, 100,000 by default)."""
+    if p.divisor_count > DIVISOR_CAP.value:
+        _limit(f"{p.divisor_count:,} divisors", DIVISOR_CAP.value, "Divisor list cap")
     ds = [1]
     for q, e in p.factorization:
         ds = [d * q**k for d in ds for k in range(e + 1)]
@@ -283,8 +300,8 @@ def is_semiperfect(n, p):
         return False
     if p.abundance == 0:
         return True
-    if n > 10**8:
-        raise GuardError("subset-sum check limited to n ≤ 10^8")
+    if n > SEMIPERFECT_MAX.value:
+        _limit("n is too large for the subset-sum check", SEMIPERFECT_MAX.value, "Semiperfect check: largest n")
     mask = (1 << (n + 1)) - 1
     bits = 1
     for d in p.divisors[:-1]:

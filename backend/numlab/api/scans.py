@@ -73,9 +73,9 @@ class Scanner:
         rows = []
         keys = [int_key(x) for x in vals]
         for name, col in columns.items():
-            d = REGISTRY.prop(cls, name)
-            if d.cost in ("moderate", "expensive"):
-                rows.extend((d.hash, k, v) for k, v in zip(keys, col))
+            d = REGISTRY.parse_ref(cls, name)
+            if d.prop.cost in ("moderate", "expensive"):
+                rows.extend((d.hash, k, v) for k, v in zip(keys, col) if not (isinstance(v, dict) and v.get("kind") == "limit"))
         self.store.put_values(rows)
 
     # ------------------------------------------------------------------ filtered collections
@@ -163,7 +163,7 @@ class Scanner:
             v = g["value"]
             if isinstance(v, bool):
                 return (0, int(v), "")
-            if isinstance(v, (int, float)):
+            if isinstance(v, (int, float, Fraction)):
                 return (0, v, "")
             return (1, -g["count"], str(v))
 
@@ -233,7 +233,7 @@ class Scanner:
             "absent": [],
         }
         for p in props:
-            meta = REGISTRY.prop(cls, p)
+            meta = REGISTRY.parse_ref(cls, p).prop
             s = _summarize(meta.result_type, cols[p], idxs, xs)
             result["props"][p] = s
             if s["defined"] == 0:
@@ -254,6 +254,8 @@ def _hashable(v):
 
 def _log10(v) -> float | None:
     if v > 0:
+        if isinstance(v, Fraction):
+            return math.log10(v.numerator) - math.log10(v.denominator)
         return math.log10(v)  # exact enough even for huge ints
     return None
 
@@ -271,7 +273,8 @@ def _numeric_summary(nums: list, idxs: list[int], xs: list) -> dict:
         return {"count": 0}
     s = sorted(nums)
     n = len(s)
-    mean = Fraction(sum(s), n) if all(isinstance(v, int) for v in s) else sum(s) / n
+    exact = all(isinstance(v, (int, Fraction)) and not isinstance(v, bool) for v in s)
+    mean = sum(s, Fraction(0)) / n if exact else sum(s) / n
     floats = [_as_float(v) for v in s]
     fits = all(f is not None for f in floats)
     std = None
@@ -296,8 +299,9 @@ def _numeric_summary(nums: list, idxs: list[int], xs: list) -> dict:
         "count": n,
         "min": to_wire(lo),
         "max": to_wire(hi),
-        "mean": to_wire(float(mean)) if _as_float(mean) is not None else to_wire(int(mean)),
-        "median": to_wire(s[(n - 1) // 2]),
+        # exact means travel as $frac (the client shows the decimal, click for the fraction)
+        "mean": to_wire(mean),
+        "median": to_wire(s[(n - 1) // 2] if n % 2 else (Fraction(s[n // 2 - 1]) + s[n // 2]) / 2 if exact else s[(n - 1) // 2]),
         "std": std,
         "distinct": distinct,
         "top": [[to_wire(v), c] for v, c in Counter(s).most_common(8)],
@@ -350,7 +354,7 @@ def _summarize(result_type: str, col: list, idxs: list[int], xs: list) -> dict:
             if v is True or v is False:
                 series.append([idxs[i], _as_float(xs[i]) if _as_float(xs[i]) is not None else None, 1 if v else 0])
         out["series"] = series
-    elif result_type in ("int", "float"):
+    elif result_type in ("int", "float", "rational"):
         sel_idx = [idxs[i] for i, v in enumerate(col) if not (is_error(v) or v is None)]
         sel_x = [xs[i] for i, v in enumerate(col) if not (is_error(v) or v is None)]
         out["numeric"] = _numeric_summary(vals, sel_idx, sel_x)

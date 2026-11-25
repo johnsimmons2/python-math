@@ -13,7 +13,8 @@ from pydantic import BaseModel
 
 from numlab import __version__
 from numlab.api.scans import Scanner
-from numlab.api.services import CollectionService, ComputeService, Hub, Objects, UserError, job_listener
+from numlab.api.services import (CollectionService, ComputeService, Hub, Objects, UserError, canonical_refs,
+                                 job_listener, parse_refs)
 from numlab.core.expr import ExprError, SizeError
 from numlab.core.numbers import to_wire
 from numlab.core.registry import DOC_FIELDS, REGISTRY, default_doc
@@ -81,6 +82,13 @@ class CompareIn(BaseModel):
     owner: str | None = None
 
 
+class DomainIn(BaseModel):
+    cls: str = "integer"
+    prop: str
+    param: str | None = None
+    text: str
+
+
 class ValuesIn(BaseModel):
     cls: str = "integer"
     ids: list[str]
@@ -98,9 +106,14 @@ def create_app(data_dir=None, settings_override: dict | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         load_all()
+        from numlab.core import settings as opts
+
+        opts.reset()
         S.settings = Settings()
         S.store = Store(data_dir / "numlab.db")
-        S.settings.update(S.store.get_settings())
+        stored = S.store.get_settings()
+        S.settings.update({k: v for k, v in stored.items() if "." not in k})  # pre-Options names first
+        S.settings.update({k: v for k, v in stored.items() if "." in k})
         if settings_override:
             S.settings.update(settings_override)
         S.primes = PrimeStore(data_dir)
@@ -198,7 +211,7 @@ def create_app(data_dir=None, settings_override: dict | None = None) -> FastAPI:
         b = S.collections.normalize(body.b)
         if a["cls"] != b["cls"]:
             raise UserError("can only compare collections of the same kind of object")
-        props = body.props if body.props is not None else REGISTRY.prop_names(a["cls"])
+        props = canonical_refs(a["cls"], body.props)
         sample = max(100, min(body.sample, 200_000))
         membership, sa, sb = await asyncio.gather(
             S.collections.compare(a, b, body.owner),
@@ -214,12 +227,11 @@ def create_app(data_dir=None, settings_override: dict | None = None) -> FastAPI:
     @app.post("/api/collections/groupby")
     async def groupby(body: GroupIn):
         spec = S.collections.normalize(body.spec)
-        if body.prop not in REGISTRY.props[spec["cls"]]:
-            raise UserError(f"unknown property {body.prop}")
+        prop = canonical_refs(spec["cls"], [body.prop])[0]
         if body.scope not in ("page", "all"):
             raise UserError("scope must be page or all")
         return await S.collections.scanner.groupby(
-            spec, body.prop, body.scope, body.offset, min(body.limit, 20_000), max(100, min(body.sample, 200_000)), body.owner
+            spec, prop, body.scope, body.offset, min(body.limit, 20_000), max(100, min(body.sample, 200_000)), body.owner
         )
 
     # ------------------------------------------------------------------ OEIS (offline)
@@ -284,10 +296,7 @@ def create_app(data_dir=None, settings_override: dict | None = None) -> FastAPI:
     @app.post("/api/collections/stats")
     async def stats(body: StatsIn):
         spec = S.collections.normalize(body.spec)
-        props = body.props if body.props is not None else REGISTRY.prop_names(spec["cls"])
-        for pname in props:
-            if pname not in REGISTRY.props[spec["cls"]]:
-                raise UserError(f"unknown property {pname}")
+        props = canonical_refs(spec["cls"], body.props)
         if body.scope not in ("page", "all"):
             raise UserError("scope must be page or all")
         return await S.collections.scanner.stats(
@@ -419,15 +428,54 @@ def create_app(data_dir=None, settings_override: dict | None = None) -> FastAPI:
         job = S.sup.submit(task, args, pool="batch", label=f"debug: {kind}")
         return {"job": job.info()}
 
+    # ------------------------------------------------------------------ parameter domains
+    @app.post("/api/domain/preview")
+    def domain_preview(body: DomainIn):
+        """Values of a parameter domain such as [1,5];1 or (1,3];0.5 for one property's parameter."""
+        from numlab.core.domains import DomainError, parse_domain
+
+        p = parse_refs(body.cls, [body.prop])[0].prop
+        if not p.params:
+            raise UserError(f"{p.name} has no parameters")
+        param = next((q for q in p.params if q.name == (body.param or p.params[0].name)), None)
+        if param is None:
+            raise UserError(f"{p.name} has no parameter {body.param!r}")
+        try:
+            d = parse_domain(body.text, param)
+        except DomainError as e:
+            raise UserError(str(e)) from None
+        refs = [p.ref({param.name: v}) for v in d.values[:200]]
+        return {"param": param.name, "count": len(d), "values": to_wire(d.values[:200]),
+                "refs": refs, "skipped": d.skipped, "notes": d.notes}
+
     # ------------------------------------------------------------------ settings & workspaces
     @app.get("/api/settings")
     def get_settings():
-        return {"settings": S.settings.to_dict(), "restart_required": list(Settings.RESTART_REQUIRED)}
+        from numlab.core import settings as opts
+
+        return {"sections": opts.schema(), "values": opts.values()}
 
     @app.put("/api/settings")
     def put_settings(data: dict):
-        S.settings.update(data)
-        S.store.put_settings({k: v for k, v in S.settings.to_dict().items() if k in data})
+        """Validate and apply {key: value}; null resets a setting to its default."""
+        from numlab.core import settings as opts
+
+        resets = [k for k, v in data.items() if v is None]
+        try:
+            for k in resets:
+                if k not in opts.DEFS:
+                    raise opts.SettingError(f"unknown setting {k!r}")
+            clean = S.settings.normalize({k: v for k, v in data.items() if v is not None})
+            clean = opts.validate(clean)
+        except opts.SettingError as e:
+            raise UserError(str(e)) from None
+        opts.reset(resets)
+        opts.apply(clean)
+        with S.compute.lock:  # limit errors were computed under the old values
+            S.compute.transient = {k: v for k, v in S.compute.transient.items() if v.get("kind") != "limit"}
+        S.store.put_settings(clean)
+        if resets:
+            S.store.delete_settings(resets + [a for k in resets for a in Settings.aliases(k)])
         return get_settings()
 
     @app.get("/api/workspace/{ws_id}")

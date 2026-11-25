@@ -37,7 +37,7 @@ D = {
     "is_armstrong": dict(
         summary="Equals the sum of its digits each raised to the number of digits (narcissistic number).",
         meaning="E.g. 153 = 1³ + 5³ + 3³. There are only 88 such numbers in base 10.",
-        calculation="Sum over digits of digit^k where k is the digit count; checked up to 10,000 digits.",
+        calculation="Sum over digits of digit^k where k is the digit count; checked up to 10,000 digits by default (Options → Size guards).",
         oeis="A005188",
     ),
     # ------------------------------------------------------------------ binary
@@ -156,13 +156,13 @@ D = {
     "prime_pi": dict(
         summary="π(n): how many primes are ≤ n.",
         meaning="π(n) ~ n / ln n by the prime number theorem.",
-        calculation="sympy.primepi; limited to n ≤ 10⁹ for now.",
+        calculation="sympy.primepi; limited to n ≤ 10⁹ by default (Options → Size guards).",
         oeis="A000720",
     ),
     "prime_coordinates": dict(
         summary="Exponent vector of n over the primes 2, 3, 5, 7, …",
         meaning="Treats integers as vectors: multiplication becomes vector addition (the legacy PrimeCoordinate idea). 360 = 2³·3²·5 → [3, 2, 1].",
-        calculation="Exponents from the factorization placed at each prime's index; limited to largest prime factor ≤ 10⁷.",
+        calculation="Exponents from the factorization placed at each prime's index; limited to largest prime factor ≤ 10⁷ by default (Options → Size guards).",
     ),
     # ------------------------------------------------------------------ divisors
     "divisor_count": dict(
@@ -204,13 +204,13 @@ D = {
     "divisors": dict(
         summary="All positive divisors of n, ascending.",
         meaning="Their count is τ(n) and their sum σ(n).",
-        calculation="Generated from the factorization; capped at 100,000 divisors.",
+        calculation="Generated from the factorization; capped at 100,000 divisors by default (Options → Size guards).",
         oeis="A027750",
     ),
     "is_semiperfect": dict(
         summary="Some subset of the proper divisors sums exactly to n.",
         meaning="Also called pseudoperfect. Every perfect number is semiperfect; abundant numbers usually are.",
-        calculation="Subset-sum over the divisors using a big-integer bitset; limited to n ≤ 10⁸.",
+        calculation="Subset-sum over the divisors using a big-integer bitset; limited to n ≤ 10⁸ by default (Options → Size guards).",
         oeis="A005835",
     ),
     "is_weird": dict(

@@ -287,3 +287,6 @@ class Store:
 
     def put_settings(self, data: dict):
         self._write("INSERT OR REPLACE INTO settings(key, value) VALUES (?,?)", [(k, json.dumps(v)) for k, v in data.items()], wait=True)
+
+    def delete_settings(self, keys: list[str]):
+        self._write("DELETE FROM settings WHERE key=?", [(k,) for k in keys], wait=True)

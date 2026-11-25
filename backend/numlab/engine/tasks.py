@@ -16,38 +16,52 @@ def init_worker(data_dir: str):
     load_all()
 
 
-def compute_props(ctx, cls: str, items: list):
-    """items: [(obj_id, value, [prop names])]. Emits (obj_id, {prop_name: value}) after every
-    property (deps included), cheapest properties first, so fast values stream in before slow
-    ones. Buffered values are flushed before any slow property starts, so a worker killed
-    mid-computation loses nothing it had already finished.
+def _marker(ctx, cls: str, refs):
+    """mark(ref) for a Resolver: the job marker becomes the ref's index in the instance table
+    (``Registry.instance_index``), which the API rebuilds from the same refs to blame a timeout
+    on one instance. Dynamic instances not in the table fall back to their property's name."""
+    from numlab.core.registry import REGISTRY
 
-    Progress 'done' = index of the object being computed and the job 'marker' = index of the
-    innermost property being computed; the API uses both to blame a timeout precisely.
-    """
-    from numlab.core.registry import COSTS, REGISTRY, Resolver
+    index = {ref: i for i, ref in enumerate(REGISTRY.instance_index(cls, refs))}
 
-    index = {name: i for i, name in enumerate(REGISTRY.prop_names(cls))}
-    cost = {name: COSTS.index(p.cost) for name, p in REGISTRY.props[cls].items()}
-    slow = COSTS.index("moderate")
-
-    def mark(name, token=None):
-        if name is None:
+    def mark(ref, token=None):
+        if ref is None:
             ctx.mark(token)
             return None
         prev = ctx.marker
-        ctx.mark(index[name])
+        i = index.get(ref)
+        ctx.mark(i if i is not None else index.get(ref.split("(", 1)[0], -1))
         return prev
 
+    return mark
+
+
+def compute_props(ctx, cls: str, items: list):
+    """items: [(obj_id, value, [refs])]. Emits (obj_id, {ref: value}) after every property
+    instance (deps included), cheapest first, so fast values stream in before slow ones.
+    Buffered values are flushed before any slow property starts, so a worker killed
+    mid-computation loses nothing it had already finished.
+
+    Progress 'done' = index of the object being computed and the job 'marker' = index of the
+    innermost instance being computed; the API uses both to blame a timeout precisely.
+    """
+    from numlab.core.registry import COSTS, REGISTRY, Resolver
+
+    all_refs = {ref for _, _, refs in items for ref in refs}
+    insts = {ref: REGISTRY.parse_ref(cls, ref) for ref in all_refs}
+    cost = {ref: COSTS.index(inst.prop.cost) for ref, inst in insts.items()}
+    slow = COSTS.index("moderate")
+    mark = _marker(ctx, cls, all_refs)
+
     n = len(items)
-    for i, (obj_id, x, props) in enumerate(items):
+    for i, (obj_id, x, refs) in enumerate(items):
         ctx.tick(i, n)
         r = Resolver(REGISTRY, cls, x, mark=mark)
-        for name in sorted(props, key=cost.__getitem__):
-            if cost[name] >= slow:
+        for ref in sorted(refs, key=cost.__getitem__):
+            if cost[ref] >= slow:
                 ctx.flush()
             before = set(r.values)
-            r.get(name)
+            r.compute(insts[ref])
             new = {k: v for k, v in r.values.items() if k not in before}
             if new:
                 ctx.emit((obj_id, new))
@@ -61,22 +75,15 @@ def scan_chunk(ctx, cls: str, items: list, props: list[str] | None = None, where
                mode: str = "all", negate: bool = False):
     """Evaluate conditions and/or collect property values over a chunk of objects.
 
-    Returns {"match": [indices into items], "values": {prop: [value per item]}}. Used by
-    filtered collections (where=...) and statistics (props=...).
+    Returns {"match": [indices into items], "values": {ref: [value per item]}}. Used by
+    filtered collections (where=...) and statistics (props=...). Props and condition props
+    are canonical refs.
     """
     from numlab.core.conditions import evaluate
     from numlab.core.registry import REGISTRY, Resolver
 
     props = props or []
-    index = {name: i for i, name in enumerate(REGISTRY.prop_names(cls))}
-
-    def mark(name, token=None):
-        if name is None:
-            ctx.mark(token)
-            return None
-        prev = ctx.marker
-        ctx.mark(index[name])
-        return prev
+    mark = _marker(ctx, cls, list(props) + [c["prop"] for c in where or []])
 
     match: list[int] = []
     cols: dict[str, list] = {p: [] for p in props}
@@ -85,12 +92,12 @@ def scan_chunk(ctx, cls: str, items: list, props: list[str] | None = None, where
         ctx.tick(i, n)
         r = Resolver(REGISTRY, cls, x, mark=mark)
         if where:
-            hits = (evaluate(c, r.get(c["prop"])) for c in where)
+            hits = (evaluate(c, r.get_ref(c["prop"])) for c in where)
             ok = all(hits) if mode == "all" else any(hits)
             if ok != negate:
                 match.append(i)
         for p in props:
-            cols[p].append(r.get(p))
+            cols[p].append(r.get_ref(p))
     ctx.tick(n, n)
     return {"match": match, "values": cols}
 

@@ -214,3 +214,23 @@ def parse_int(text: str, **kw) -> int:
     if len(vals) != 1:
         raise ExprError("expected a single value")
     return vals[0]
+
+
+def eval_exact(text: str, *, max_bits: int = 1_000_000, force: bool = False) -> Fraction | int:
+    """Evaluate one numeric expression exactly, keeping fractions (``1/3``, ``0.5`` -> 1/2)."""
+    text = text.replace("×", "*").replace("·", "*").replace("−", "-")
+    if not text.strip():
+        raise ExprError("expected a number")
+    try:
+        tree = _parser.parse(text)
+        vals = _Eval(max_bits, force).transform(tree)
+    except VisitError as e:
+        raise e.orig_exc if isinstance(e.orig_exc, ExprError) else ExprError(str(e.orig_exc)) from None
+    except LarkError as e:
+        raise ExprError(f"could not parse {text.strip()[:40]!r}: {str(e).splitlines()[0]}") from None
+    if isinstance(vals, list):
+        if len(vals) != 1:
+            raise ExprError(f"expected a single number, got {text.strip()[:40]!r}")
+        vals = vals[0]
+    v = Fraction(vals)
+    return v.numerator if v.denominator == 1 else v

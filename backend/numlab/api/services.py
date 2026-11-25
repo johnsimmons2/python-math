@@ -10,7 +10,7 @@ from collections import OrderedDict
 from typing import Callable
 
 from numlab.core.numbers import int_id, int_key, is_hash_id, to_wire
-from numlab.core.registry import REGISTRY, error_value
+from numlab.core.registry import REGISTRY, RefError, error_value
 from numlab.engine.supervisor import Job, JobError, Supervisor
 from numlab.settings import Settings
 from numlab.store.primes import PrimeStore
@@ -19,6 +19,28 @@ from numlab.store.sqlite_store import Store
 
 class UserError(ValueError):
     """Bad request from the client (shown to the user verbatim)."""
+
+
+def parse_refs(cls: str, refs) -> list:
+    """Instances for client-supplied property refs (bare names mean default instances)."""
+    if cls not in REGISTRY.props:
+        raise UserError(f"unknown class {cls}")
+    try:
+        return [REGISTRY.parse_ref(cls, r) for r in refs]
+    except RefError as e:
+        raise UserError(str(e)) from None
+
+
+def canonical_refs(cls: str, refs) -> list[str]:
+    """Canonical refs, deduplicated in order; None means every property's default instance."""
+    if refs is None:
+        return REGISTRY.default_refs(cls)
+    return list(dict.fromkeys(i.ref for i in parse_refs(cls, refs)))
+
+
+def _cacheable(v) -> bool:
+    """Limit errors depend on an Options value, so they are never persisted."""
+    return not (isinstance(v, dict) and v.get("kind") == "limit")
 
 
 # ============================================================================ WebSocket hub
@@ -87,9 +109,8 @@ class ComputeService:
         retry: bool = False,
         priority: int = 10,
     ) -> tuple[dict, int]:
-        if cls not in REGISTRY.props:
-            raise UserError(f"unknown class {cls}")
-        defs = [REGISTRY.prop(cls, n) for n in (names or list(REGISTRY.props[cls]))]
+        defs = parse_refs(cls, names if names else REGISTRY.default_refs(cls))
+        defs = list({d.ref: d for d in defs}.values())
         hashes = [d.hash for d in defs]
         keys = {oid: int_key(x) for oid, x in objs}
         found = self.store.get_values(hashes, list(keys.values()))
@@ -105,17 +126,17 @@ class ComputeService:
                 for d in defs:
                     v = found.get((d.hash, k), _MISSING)
                     if v is not _MISSING:
-                        row[d.name] = to_wire(v)
+                        row[d.ref] = to_wire(v)
                         continue
                     tk = (d.hash, oid)
                     if retry:
                         self.transient.pop(tk, None)
                     if tk in self.transient:
-                        row[d.name] = self.transient[tk]
+                        row[d.ref] = self.transient[tk]
                     elif tk in self.inflight:
                         pending += 1
                     else:
-                        missing.append(d.name)
+                        missing.append(d.ref)
                 values[oid] = row
                 if missing:
                     todo.append((oid, x, missing))
@@ -129,7 +150,18 @@ class ComputeService:
         names = sorted({n for _, _, ms in part for n in ms})
         items = [(oid, x) for oid, x, _ in part]
         requested = {oid: ms for oid, _, ms in part}
-        emitted: set[tuple[str, str]] = set()  # (obj_id, prop) pairs already delivered
+        emitted: set[tuple[str, str]] = set()  # (obj_id, ref) pairs already delivered
+        insts: dict = {}
+
+        def inst(ref):
+            """Instance for a ref emitted by the job (None if it no longer parses)."""
+            if ref not in insts:
+                try:
+                    insts[ref] = REGISTRY.parse_ref(cls, ref)
+                except (RefError, KeyError):
+                    insts[ref] = None
+            return insts[ref]
+
         label = f"{cls}: {len(names)} propert{'y' if len(names) == 1 else 'ies'} × {len(items)} object{'s' * (len(items) != 1)}"
         if len(items) == 1:
             label = f"{cls} {_short(items[0][0])}: {', '.join(names[:3])}{'…' if len(names) > 3 else ''}"
@@ -141,17 +173,21 @@ class ComputeService:
                 k = keymap[oid]
                 props_wire = {}
                 for name, v in vals.items():
-                    d = REGISTRY.props[cls].get(name)
+                    d = inst(name)
                     if d is None:
                         continue
-                    rows.append((d.hash, k, v))
+                    if _cacheable(v):
+                        rows.append((d.hash, k, v))
+                    else:  # in memory only; cleared when settings change
+                        with self.lock:
+                            self.transient[(d.hash, oid)] = to_wire(v)
                     props_wire[name] = to_wire(v)
                 out.append({"id": oid, "props": props_wire})
             self.store.put_values(rows)
             with self.lock:
                 for oid, vals in batch:
                     for name in vals:
-                        d = REGISTRY.props[cls].get(name)
+                        d = inst(name)
                         if d:
                             self.inflight.pop((d.hash, oid), None)
             self.hub.broadcast({"type": "values", "cls": cls, "items": out})
@@ -168,7 +204,7 @@ class ComputeService:
         )
         for oid, ms in requested.items():
             for n in ms:
-                self.inflight[(REGISTRY.props[cls][n].hash, oid)] = job.id
+                self.inflight[(inst(n).hash, oid)] = job.id
 
         def on_done(fut):
             exc = fut.exception()
@@ -183,22 +219,24 @@ class ComputeService:
             with self.lock:
                 for oid, _, ms in remaining:
                     for n in ms:
-                        self.inflight.pop((REGISTRY.props[cls][n].hash, oid), None)
+                        self.inflight.pop((inst(n).hash, oid), None)
                 if err.kind == "cancelled" or not remaining:
                     return
-                # Blame: the object being computed (progress) and the innermost property being
-                # computed (marker). Everything that depends on that property fails with it;
+                # Blame: the object being computed (progress) and the innermost instance being
+                # computed (marker). Everything that depends on that instance fails with it;
                 # everything else is retried in a new job.
                 idx = int(err.progress)
                 rem_ids = {r[0] for r in remaining}
                 culprit = items[idx][0] if 0 <= idx < len(items) and items[idx][0] in rem_ids else remaining[0][0]
-                names_all = REGISTRY.prop_names(cls)
+                table = REGISTRY.instance_index(cls, {n for ms in requested.values() for n in ms})
                 m = int(err.marker)
-                bad = REGISTRY.dependents(cls, names_all[m]) if 0 <= m < len(names_all) else set(names_all)
-                ev = error_value(_job_error_text(err) + (f" (while computing {names_all[m]})" if 0 <= m < len(names_all) else ""), err.kind)
+                marker_ref = table[m] if 0 <= m < len(table) else None
+                cul_refs = next(ms for oid, _, ms in remaining if oid == culprit)
+                bad = REGISTRY.blamed_refs(cls, marker_ref, cul_refs)
+                ev = error_value(_job_error_text(err) + (f" (while computing {marker_ref})" if marker_ref else ""), err.kind)
                 cul_row = {}
                 for n in bad:
-                    self.transient[(REGISTRY.props[cls][n].hash, culprit)] = ev
+                    self.transient[(inst(n).hash, culprit)] = ev
                     cul_row[n] = ev
                 rest = []
                 for oid, x, ms in remaining:
@@ -215,7 +253,7 @@ class ComputeService:
                     for oid, _, ms in rest:
                         row = {}
                         for n in ms:
-                            self.transient[(REGISTRY.props[cls][n].hash, oid)] = lost
+                            self.transient[(inst(n).hash, oid)] = lost
                             row[n] = lost
                         extra.append({"id": oid, "props": row})
                     self.hub.broadcast({"type": "values", "cls": cls, "items": extra})

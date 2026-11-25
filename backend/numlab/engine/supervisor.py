@@ -176,7 +176,10 @@ class _Slot(threading.Thread):
         self.shared[2] = 0
         self.shared[3] = -1
         try:
-            self.conn.send(("run", job.id, job.task, job.args))
+            from numlab.core import settings as opts
+
+            # the settings snapshot lets limits in property code follow the Options tab
+            self.conn.send(("run", job.id, job.task, job.args, opts.values()))
         except Exception as e:
             self.sup._finish(job, error=JobError(f"could not send job to worker: {e}", "crashed"))
             self.busy_job = None

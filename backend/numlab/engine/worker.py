@@ -26,7 +26,11 @@ def worker_main(conn, shared, name: str, data_dir: str):
             return
         if msg[0] == "stop":
             return
-        _, job_id, task, args = msg
+        _, job_id, task, args = msg[:4]
+        if len(msg) > 4:
+            from numlab.core import settings as opts
+
+            opts.load_snapshot(msg[4])
         ctx = context.JobContext(conn, job_id, shared)
         context.set_current(ctx)
         shared[0] = time.monotonic()

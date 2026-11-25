@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+from fractions import Fraction
 
 import gmpy2
 import msgpack
@@ -74,10 +75,43 @@ def big_summary(n: int) -> dict:
     }
 
 
+def frac_approx(q: Fraction):
+    """Decimal approximation of a fraction: a float, or a scientific string when out of range."""
+    try:
+        f = q.numerator / q.denominator  # correctly rounded true division of ints
+        if math.isfinite(f) and (f != 0 or q == 0):
+            return f
+    except OverflowError:
+        pass
+    # |q| beyond float range (or below it): mantissa and exponent from logs of the parts
+    num, den = abs(q.numerator), q.denominator
+    lg = _log10_int(num) - _log10_int(den)
+    e = math.floor(lg)
+    m = 10 ** (lg - e)
+    if m >= 9.9999995:
+        m, e = 1.0, e + 1
+    return f"{'-' if q < 0 else ''}{m:.6f}e{e}"
+
+
+def _log10_int(n: int) -> float:
+    b = n.bit_length()
+    if b <= 1000:
+        return math.log10(n)
+    shift = b - 60
+    return math.log10(n >> shift) + shift * math.log10(2)
+
+
 def to_wire(v):
-    """Convert a Python value to JSON-safe data. Big ints are tagged so JS never loses precision."""
+    """Convert a Python value to JSON-safe data. Big ints are tagged so JS never loses precision.
+
+    Fractions travel as ``{"$frac": {"n": …, "d": …, "approx": float | "d.dddddde±x"}}`` (an
+    integer-valued fraction is a plain integer), so the client never divides big numbers."""
     if v is None or isinstance(v, (bool, str)):
         return v
+    if isinstance(v, Fraction):
+        if v.denominator == 1:
+            return to_wire(v.numerator)
+        return {"$frac": {"n": to_wire(v.numerator), "d": to_wire(v.denominator), "approx": frac_approx(v)}}
     if isinstance(v, int) or type(v).__name__ in ("mpz", "fmpz"):
         n = int(v)
         if -JS_SAFE < n < JS_SAFE:
@@ -105,6 +139,9 @@ def from_wire(w):
             return int(w["$int"])
         if "$float" in w:
             return float(w["$float"])
+        if "$frac" in w:
+            f = w["$frac"]
+            return Fraction(from_wire(f["n"]), from_wire(f["d"]))
         if "$big" in w:
             raise ValueError("a summarized huge integer cannot be used as a value here")
         return {k: from_wire(v) for k, v in w.items()}
@@ -113,6 +150,7 @@ def from_wire(w):
 
 # --------------------------------------------------------------------------- persisted values (msgpack)
 _EXT_BIGINT = 1
+_EXT_FRACTION = 2
 _I64_MIN, _U64_MAX = -(2**63), 2**64 - 1
 
 
@@ -124,6 +162,12 @@ def _prep(v):
         if _I64_MIN <= n <= _U64_MAX:
             return n
         return msgpack.ExtType(_EXT_BIGINT, n.to_bytes((n.bit_length() + 8) // 8, "big", signed=True))
+    if isinstance(v, Fraction):
+        # numerator and denominator as signed big-endian bytes, numerator length-prefixed
+        n, d = v.numerator, v.denominator
+        nb = n.to_bytes((n.bit_length() + 8) // 8, "big", signed=True)
+        db = d.to_bytes((d.bit_length() + 8) // 8, "big", signed=True)
+        return msgpack.ExtType(_EXT_FRACTION, len(nb).to_bytes(4, "big") + nb + db)
     if isinstance(v, (list, tuple)):
         return [_prep(x) for x in v]
     if isinstance(v, dict):
@@ -134,6 +178,11 @@ def _prep(v):
 def _ext_hook(code, data):
     if code == _EXT_BIGINT:
         return int.from_bytes(data, "big", signed=True)
+    if code == _EXT_FRACTION:
+        ln = int.from_bytes(data[:4], "big")
+        n = int.from_bytes(data[4 : 4 + ln], "big", signed=True)
+        d = int.from_bytes(data[4 + ln :], "big", signed=True)
+        return Fraction(n, d)
     return msgpack.ExtType(code, data)
 
 

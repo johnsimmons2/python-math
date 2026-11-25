@@ -6,7 +6,9 @@ same semantics in ``frontend/src/views/rules.ts`` for on-screen highlighting.
 
 from __future__ import annotations
 
-from numlab.core.registry import REGISTRY, is_error
+from fractions import Fraction
+
+from numlab.core.registry import REGISTRY, RefError, is_error
 
 OPS = {
     "true": "is true",
@@ -30,7 +32,23 @@ def _norm(v):
         return tuple(_norm(x) for x in v)
     if isinstance(v, float) and v.is_integer():
         return int(v)
+    if isinstance(v, Fraction) and v.denominator == 1:
+        return v.numerator
     return v
+
+
+def _exact(t, v):
+    """Compare a target against an exact (Fraction) value exactly: decimals typed by the user mean
+    their decimal value (0.1 == 1/10), and text like "3/2" is accepted."""
+    if isinstance(v, Fraction) and not isinstance(t, bool):
+        if isinstance(t, float) and t == t and t not in (float("inf"), float("-inf")):
+            return Fraction(repr(t))
+        if isinstance(t, str):
+            try:
+                return Fraction(t.strip())
+            except (ValueError, ZeroDivisionError):
+                return t
+    return t
 
 
 def evaluate(cond: dict, v) -> bool:
@@ -45,29 +63,34 @@ def evaluate(cond: dict, v) -> bool:
         return v is True
     if op == "false":
         return v is False
-    t = cond.get("value")
+    t = _exact(cond.get("value"), v)
     if op in ("eq", "ne"):
         same = _norm(v) == _norm(t)
         return same if op == "eq" else not same
     if op in NUMERIC_OPS:
-        if isinstance(v, bool) or not isinstance(v, (int, float)) or isinstance(t, bool) or not isinstance(t, (int, float)):
+        num = (int, float, Fraction)
+        if isinstance(v, bool) or not isinstance(v, num) or isinstance(t, bool) or not isinstance(t, num):
             return False
         return {"lt": v < t, "le": v <= t, "gt": v > t, "ge": v >= t}[op]
     raise ValueError(f"unknown operator {op!r}")
 
 
 def validate(cls: str, conds: list[dict]) -> list[dict]:
+    """Check operators and canonicalize each condition's property ref (raises ValueError)."""
     out = []
     for c in conds:
         if c.get("op") not in OPS:
             raise ValueError(f"unknown operator {c.get('op')!r}")
-        REGISTRY.prop(cls, c["prop"])  # raises KeyError for unknown properties
-        out.append({"prop": c["prop"], "op": c["op"], "value": c.get("value")})
+        ref = REGISTRY.parse_ref(cls, c.get("prop")).ref  # RefError (a ValueError) if invalid
+        out.append({"prop": ref, "op": c["op"], "value": c.get("value")})
     return out
 
 
 def describe(cls: str, c: dict) -> str:
-    label = REGISTRY.prop(cls, c["prop"]).label
+    try:
+        label = REGISTRY.parse_ref(cls, c["prop"]).label
+    except RefError:
+        label = c["prop"]
     if c["op"] in ("true", "false", "defined", "error"):
         return f"{label} {OPS[c['op']]}"
     v = c.get("value")
