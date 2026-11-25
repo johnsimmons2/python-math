@@ -4,6 +4,7 @@ import { api, type CollectionSpec } from "./api/client";
 import type { Item } from "./api/wire";
 import { shortText } from "./api/wire";
 import type { Rule } from "./views/rules";
+import type { GraphSettings } from "./views/graph/GraphView";
 
 export const WORKSPACE_ID = "default";
 
@@ -57,6 +58,7 @@ export type CollectionParams = {
   tileProps?: string[];
   tileLayout?: "grid" | "row";
   statsScope?: { scope: "page" | "all"; sample: number };
+  graph?: Partial<GraphSettings>;
   inner?: any; // serialized inner dock layout (list view + inspector sub-tabs)
 };
 

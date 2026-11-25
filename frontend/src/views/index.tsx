@@ -4,6 +4,7 @@ import type { ComponentType, MouseEvent } from "react";
 import type { PropMeta } from "../api/client";
 import type { Item } from "../api/wire";
 import { CsvView } from "./CsvView";
+import { GraphView } from "./graph/GraphView";
 import { NumberLineView } from "./NumberLineView";
 import type { Row } from "./rules";
 import { TilesView } from "./TilesView";
@@ -29,6 +30,7 @@ export const VIEWS: ViewDef[] = [
   { id: "csv", label: "Comma list", shapes: ["list"], classes: ["*"], component: CsvView },
   { id: "tiles", label: "Tiles", shapes: ["list"], classes: ["*"], component: TilesView },
   { id: "line", label: "Number line", shapes: ["list"], classes: ["integer"], component: NumberLineView },
+  { id: "graph", label: "Node graph", shapes: ["list"], classes: ["*"], component: GraphView },
   { id: "stats", label: "Statistics", shapes: ["list"], classes: ["*"], component: null },
 ];
 

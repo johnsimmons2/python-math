@@ -314,3 +314,28 @@ label.inline { display: flex; gap: 6px; align-items: center; color: var(--muted)
 .history-list { max-height: 180px; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
 .history-row { display: flex; gap: 8px; align-items: center; font-size: 12px; }
 .history-row > span:first-child { flex: 1; }
+
+/* ---------------------------------------------------------------- node graph */
+.view-host { height: 100%; }
+.graph-view { display: flex; flex-direction: column; height: 100%; min-height: 420px; gap: 6px; }
+.graph-controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.graph-canvas { position: relative; flex: 1; min-height: 360px; overflow: hidden; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); cursor: grab; user-select: none; touch-action: none; }
+.graph-canvas:active { cursor: grabbing; }
+.graph-canvas svg { display: block; }
+.graph-hint { position: absolute; left: 8px; bottom: 6px; pointer-events: none; }
+.graph-view .edge { fill: none; stroke-width: 1.6; opacity: 0.8; }
+.graph-view .edge.dim-edge { opacity: 0.1; }
+.gnode { cursor: pointer; }
+.gnode rect { fill: var(--panel-2); stroke: var(--line); stroke-width: 1; }
+.gnode circle { fill: var(--accent-2); }
+.gnode text { fill: var(--text); font-family: var(--mono); pointer-events: none; }
+.gnode:hover rect { stroke: var(--accent); }
+.gnode.sel rect { stroke: var(--accent); stroke-width: 2.5; }
+.gnode.big rect { stroke: var(--accent); stroke-width: 2.5; }
+.gnode.dim { opacity: 0.25; }
+.gnode.faded { opacity: 0.3; }
+.edge-rules { width: min(860px, 94vw); }
+.edge-rules .formula { flex: 1; font-family: var(--mono); min-width: 260px; }
+.edge-rules .rule-name { width: 150px; }
+.edge-rules .swatch { width: 26px; height: 22px; padding: 0; border: none; background: none; }
+.formula-help { padding: 6px 12px 10px; border-top: 1px solid var(--line); line-height: 1.6; }

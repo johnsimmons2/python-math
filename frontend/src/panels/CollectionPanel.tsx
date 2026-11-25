@@ -224,7 +224,7 @@ export function CollectionPanel() {
           />
         )}
         {data && View && (
-          <div className={loading ? "stale" : ""}>
+          <div className={`view-host ${loading ? "stale" : ""}`}>
             <View
               cls={cls}
               rows={rows}
