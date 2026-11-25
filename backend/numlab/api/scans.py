@@ -225,6 +225,8 @@ def _numeric_summary(nums: list, idxs: list[int], xs: list) -> dict:
         "std": std,
         "distinct": distinct,
         "top": [[to_wire(v), c] for v, c in Counter(s).most_common(8)],
+        # full value set when small, so two collections can be compared value by value
+        "values": [[to_wire(v), c] for v, c in sorted(Counter(s).items())] if distinct <= 60 else None,
         "hist": hist,
         "log": use_log,
         "series": series,
@@ -284,5 +286,5 @@ def _summarize(result_type: str, col: list, idxs: list[int], xs: list) -> dict:
         out["numeric_of"] = "length"
     else:  # enum / str
         c = Counter(str(v) for v in vals)
-        out["categories"] = [[k, v] for k, v in c.most_common(20)]
+        out["categories"] = [[k, v] for k, v in (c.most_common() if len(c) <= 60 else c.most_common(20))]
     return out

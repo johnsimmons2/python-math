@@ -124,3 +124,18 @@ def test_workspace_history(client):
     assert hist[0]["titles"] == ["A"]
     assert client.post(f"/api/workspace/t/restore/{hist[0]['hid']}").json()["ok"]
     assert client.get("/api/workspace/t").json()["state"]["layout"]["panels"]["a"]["title"] == "A"
+
+
+def test_compare_and_setops(client):
+    primes = {"kind": "sequence", "name": "primes", "params": {"upto": 100}}
+    odds = {"kind": "range", "start": 1, "stop": 99, "step": 2}
+    r = client.post("/api/collections/compare", json={"a": primes, "b": odds, "props": ["is_prime", "digital_root"], "sample": 1000}).json()
+    assert r["counts"] == {"both": 24, "a_only": 1, "b_only": 26}  # 2 is the only even prime
+    assert [i["v"] for i in r["preview"]["a_only"]] == [2]
+    assert r["a"]["stats"]["props"]["is_prime"]["true"] == 25
+    assert r["b"]["stats"]["props"]["digital_root"]["numeric"]["values"] is not None
+    for op, n in {"and": 24, "or": 51, "a_minus_b": 1, "b_minus_a": 26, "xor": 27}.items():
+        d = client.post("/api/collections/describe", json={"spec": {"kind": "setop", "op": op, "a": primes, "b": odds}}).json()
+        assert d["length"] == n, (op, d)
+    w = client.post("/api/collections/window", json={"spec": {"kind": "setop", "op": "xor", "a": primes, "b": odds}, "limit": 5}).json()
+    assert [i["v"] for i in w["items"]] == [1, 2, 9, 15, 21]

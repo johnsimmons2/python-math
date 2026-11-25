@@ -61,6 +61,14 @@ class StatsIn(SpecIn):
     sample: int = 10_000
 
 
+class CompareIn(BaseModel):
+    a: dict
+    b: dict
+    props: list[str] | None = None
+    sample: int = 10_000
+    owner: str | None = None
+
+
 class ValuesIn(BaseModel):
     cls: str = "integer"
     ids: list[str]
@@ -168,6 +176,25 @@ def create_app(data_dir=None, settings_override: dict | None = None) -> FastAPI:
             "length": length,
             "failed": await S.collections.failed_count(spec, body.owner),
             "hash": S.collections.spec_hash(spec),
+        }
+
+    @app.post("/api/collections/compare")
+    async def compare(body: CompareIn):
+        a = S.collections.normalize(body.a)
+        b = S.collections.normalize(body.b)
+        if a["cls"] != b["cls"]:
+            raise UserError("can only compare collections of the same kind of object")
+        props = body.props if body.props is not None else REGISTRY.prop_names(a["cls"])
+        sample = max(100, min(body.sample, 200_000))
+        membership, sa, sb = await asyncio.gather(
+            S.collections.compare(a, b, body.owner),
+            S.collections.scanner.stats(a, props, "all", 0, 0, sample, body.owner),
+            S.collections.scanner.stats(b, props, "all", 0, 0, sample, body.owner),
+        )
+        return {
+            "a": {"spec": a, "title": S.collections.title(a), "stats": sa},
+            "b": {"spec": b, "title": S.collections.title(b), "stats": sb},
+            **membership,
         }
 
     @app.post("/api/collections/stats")

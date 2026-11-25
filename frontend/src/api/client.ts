@@ -30,7 +30,18 @@ export type CollectionSpec =
   | { kind: "explicit"; ids: string[]; source?: string; cls?: string }
   | { kind: "range"; start: string; stop: string; step: string; cls?: string }
   | { kind: "sequence"; name: string; params: Record<string, any>; cls?: string }
-  | { kind: "filter"; base: CollectionSpec; where: Cond[]; mode?: "all" | "any"; negate?: boolean; cls?: string };
+  | { kind: "filter"; base: CollectionSpec; where: Cond[]; mode?: "all" | "any"; negate?: boolean; cls?: string }
+  | { kind: "setop"; op: SetOp; a: CollectionSpec; b: CollectionSpec; names?: string[]; cls?: string };
+
+export type SetOp = "and" | "or" | "a_minus_b" | "b_minus_a" | "xor";
+
+export type Comparison = {
+  a: { spec: CollectionSpec; title: string; stats: Stats };
+  b: { spec: CollectionSpec; title: string; stats: Stats };
+  counts: { both: number; a_only: number; b_only: number };
+  preview: { both: Item[]; a_only: Item[]; b_only: Item[] };
+  distinct: { a: number; b: number };
+};
 
 export type Op = "true" | "false" | "eq" | "ne" | "lt" | "le" | "gt" | "ge" | "defined" | "error";
 export type Cond = { prop: string; op: Op; value?: Wire };
@@ -50,6 +61,7 @@ export type NumericSummary = {
     | { kind: "none" };
   log?: boolean;
   series?: [number, number | null, number][];
+  values?: [Wire, number][] | null;
 };
 
 export type PropStats = {
@@ -138,6 +150,8 @@ export const api = {
   parse: (text: string, force = false) => req<{ items: Item[] }>("POST", "/api/parse", { text, force }),
   describe: (spec: CollectionSpec, owner?: string) =>
     req<{ spec: CollectionSpec; title: string; length: number; failed: number; hash: string }>("POST", "/api/collections/describe", { spec, owner }),
+  compare: (body: { a: CollectionSpec; b: CollectionSpec; props?: string[] | null; sample?: number; owner?: string }) =>
+    req<Comparison>("POST", "/api/collections/compare", body),
   stats: (body: { spec: CollectionSpec; props?: string[] | null; scope: "page" | "all"; offset?: number; limit?: number; sample?: number; owner?: string }) =>
     req<Stats>("POST", "/api/collections/stats", body),
   window: (spec: CollectionSpec, offset: number, limit: number, owner?: string) =>

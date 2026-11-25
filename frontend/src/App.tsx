@@ -5,6 +5,7 @@ import { connectLive, useApp } from "./api/live";
 import { guarded } from "./components/ErrorBoundary";
 import { JobsBar } from "./components/JobsBar";
 import { CollectionTab } from "./panels/CollectionTab";
+import { CompareTab } from "./panels/CompareTab";
 import { InspectorPanel } from "./panels/InspectorPanel";
 import { LauncherPanel } from "./panels/LauncherPanel";
 import { ClosableTab } from "./panels/tabs";
@@ -14,6 +15,7 @@ const components = {
   launcher: guarded(LauncherPanel, "new tab"),
   collection: guarded(CollectionTab, "collection tab"),
   inspector: guarded(InspectorPanel, "inspector"),
+  compare: guarded(CompareTab, "comparison"),
 };
 
 function GroupActions(props: IDockviewHeaderActionsProps) {

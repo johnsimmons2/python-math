@@ -140,3 +140,36 @@ export function migrateOuterInspectors() {
     p.api.close();
   }
 }
+
+export type CompareParams = {
+  a: { title: string; spec: CollectionSpec };
+  b: { title: string; spec: CollectionSpec };
+  sample: number;
+  skipExpensive: boolean;
+};
+
+/** Open a comparison tab for two collection tabs (their specs are copied, so it outlives them). */
+export function openCompare(aId: string, bId: string) {
+  if (!dock) return;
+  const pa = dock.getPanel(aId)?.params as CollectionParams | undefined;
+  const pb = dock.getPanel(bId)?.params as CollectionParams | undefined;
+  if (!pa || !pb) return;
+  const params: CompareParams = {
+    a: { title: pa.title, spec: pa.spec },
+    b: { title: pb.title, spec: pb.spec },
+    sample: 10_000,
+    skipExpensive: true,
+  };
+  dock.addPanel({
+    id: uid("cmp"),
+    component: "compare",
+    title: `${pa.title} vs ${pb.title}`,
+    params,
+    position: { referencePanel: aId, direction: "within" },
+  });
+}
+
+export function collectionTabs(): { id: string; title: string }[] {
+  if (!dock) return [];
+  return dock.panels.filter((p) => p.api.component === "collection").map((p) => ({ id: p.id, title: p.api.title ?? p.id }));
+}

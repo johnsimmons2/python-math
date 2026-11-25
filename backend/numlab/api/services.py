@@ -235,6 +235,12 @@ def _job_error_text(err: JobError) -> str:
 
 
 _MISSING = object()
+SETOPS = ("and", "or", "a_minus_b", "b_minus_a", "xor")
+MAX_SET_SIDE = 5_000_000
+
+
+def _short_title(t: str) -> str:
+    return t if len(t) <= 40 else t[:38] + "…"
 MAX_RETRIES = 5
 
 
@@ -299,6 +305,16 @@ class CollectionService:
                 if c < 1:
                     raise UserError("count must be at least 1")
             return {"kind": "sequence", "cls": seq.cls, "name": name, "params": params}
+        if kind == "setop":
+            op = spec.get("op")
+            if op not in SETOPS:
+                raise UserError(f"set operation must be one of {', '.join(SETOPS)}")
+            a = self.normalize(spec.get("a") or {})
+            b = self.normalize(spec.get("b") or {})
+            if a["cls"] != b["cls"]:
+                raise UserError("can only combine collections of the same kind of object")
+            return {"kind": "setop", "cls": a["cls"], "op": op, "a": a, "b": b,
+                    "names": spec.get("names") or [self.title(a), self.title(b)]}
         if kind == "filter":
             from numlab.core.conditions import validate
 
@@ -327,6 +343,10 @@ class CollectionService:
             return f"{_short(spec['start'])}..{_short(spec['stop'])}{step}"
         if k == "filter":
             return self.scanner.title(spec)
+        if k == "setop":
+            na, nb = (_short_title(t) for t in spec["names"])
+            return {"and": f"{na} ∩ {nb}", "or": f"{na} ∪ {nb}", "a_minus_b": f"{na} − {nb}",
+                    "b_minus_a": f"{nb} − {na}", "xor": f"{na} △ {nb}"}[spec["op"]]
         seq = REGISTRY.sequences[spec["name"]]
         p = spec["params"]
         if seq.special == "primes":
@@ -387,6 +407,45 @@ class CollectionService:
         except ValueError as e:
             raise UserError(str(e)) from None
 
+    async def all_items(self, spec, owner) -> list[int]:
+        n = await self.length(spec, owner)
+        if n > MAX_SET_SIDE:
+            raise UserError(f"{self.title(spec)} has {n:,} items; set comparisons are limited to {MAX_SET_SIDE:,} per side for now")
+        return await self.window(spec, 0, n, owner)
+
+    async def _setop(self, spec, owner) -> list[int]:
+        """Materialize a set operation (sorted by value, cached like other derived collections)."""
+        h = self.spec_hash(spec)
+        data = await asyncio.to_thread(self.store.get_seq, h)
+        if data is not None:
+            return data
+        a, b = await asyncio.gather(self.all_items(spec["a"], owner), self.all_items(spec["b"], owner))
+
+        def combine():
+            sa, sb = set(a), set(b)
+            ops = {"and": sa & sb, "or": sa | sb, "a_minus_b": sa - sb, "b_minus_a": sb - sa, "xor": sa ^ sb}
+            return sorted(ops[spec["op"]])
+
+        data = await asyncio.to_thread(combine)
+        await asyncio.to_thread(self.store.put_seq, h, data)
+        return data
+
+    async def compare(self, a: dict, b: dict, owner) -> dict:
+        """Exact membership of two collections: counts and value-ordered previews."""
+        ia, ib = await asyncio.gather(self.all_items(a, owner), self.all_items(b, owner))
+
+        def work():
+            sa, sb = set(ia), set(ib)
+            parts = {"both": sa & sb, "a_only": sa - sb, "b_only": sb - sa}
+            return {k: (len(v), sorted(v)[:300]) for k, v in parts.items()}
+
+        parts = await asyncio.to_thread(work)
+        return {
+            "counts": {k: n for k, (n, _) in parts.items()},
+            "preview": {k: [self.objects.wire_item(a["cls"], x) for x in xs] for k, (_, xs) in parts.items()},
+            "distinct": {"a": len(set(ia)), "b": len(set(ib))},
+        }
+
     async def failed_count(self, spec, owner) -> int:
         return (await self._filtered(spec, owner))["failed"] if spec["kind"] == "filter" else 0
 
@@ -400,6 +459,8 @@ class CollectionService:
             return max(0, (b - a) // s + 1)
         if k == "filter":
             return len((await self._filtered(spec, owner))["items"])
+        if k == "setop":
+            return len(await self._setop(spec, owner))
         seq = REGISTRY.sequences[spec["name"]]
         p = spec["params"]
         if seq.special == "primes":
@@ -421,6 +482,8 @@ class CollectionService:
             return [a + s * i for i in range(offset, offset + limit)]
         if k == "filter":
             return (await self._filtered(spec, owner))["items"][offset : offset + limit]
+        if k == "setop":
+            return (await self._setop(spec, owner))[offset : offset + limit]
         seq = REGISTRY.sequences[spec["name"]]
         p = spec["params"]
         if seq.special == "primes":
