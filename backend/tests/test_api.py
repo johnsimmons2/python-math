@@ -112,3 +112,15 @@ def test_stats(client):
     big = client.post("/api/collections/stats", json={"spec": {"kind": "sequence", "name": "primes", "params": {"upto": 10**7}}, "scope": "all", "sample": 2000, "props": ["is_prime", "digit_sum"]}).json()
     assert big["sampled"] and big["props"]["is_prime"]["true"] == big["scanned"]
     assert {"prop": "is_prime", "reason": "never true"} not in big["absent"]
+
+
+def test_workspace_history(client):
+    from numlab.api.app import S
+
+    S.store.HISTORY_MIN_GAP = 0
+    client.put("/api/workspace/t", json={"state": {"layout": {"panels": {"a": {"title": "A"}}}}})
+    client.put("/api/workspace/t", json={"state": {"layout": {"panels": {"b": {"title": "B"}}}}})
+    hist = client.get("/api/workspace/t/history").json()["history"]
+    assert hist[0]["titles"] == ["A"]
+    assert client.post(f"/api/workspace/t/restore/{hist[0]['hid']}").json()["ok"]
+    assert client.get("/api/workspace/t").json()["state"]["layout"]["panels"]["a"]["title"] == "A"

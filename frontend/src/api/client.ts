@@ -153,4 +153,7 @@ export const api = {
   putSettings: (s: Record<string, any>) => req<{ settings: Record<string, any> }>("PUT", "/api/settings", s),
   workspace: (id: string) => req<{ id: string; name: string; state: any }>("GET", `/api/workspace/${id}`),
   putWorkspace: (id: string, state: any) => req("PUT", `/api/workspace/${id}`, { name: id, state }),
+  workspaceHistory: (id: string) =>
+    req<{ history: { hid: number; saved_at: number; titles: string[] }[] }>("GET", `/api/workspace/${id}/history`),
+  restoreWorkspace: (id: string, hid: number) => req("POST", `/api/workspace/${id}/restore/${hid}`),
 };

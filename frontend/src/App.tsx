@@ -2,16 +2,18 @@ import { DockviewReact, themeAbyss, type DockviewReadyEvent, type IDockviewHeade
 import { useEffect } from "react";
 import { api } from "./api/client";
 import { connectLive, useApp } from "./api/live";
+import { guarded } from "./components/ErrorBoundary";
 import { JobsBar } from "./components/JobsBar";
-import { CollectionPanel } from "./panels/CollectionPanel";
+import { CollectionTab } from "./panels/CollectionTab";
 import { InspectorPanel } from "./panels/InspectorPanel";
 import { LauncherPanel } from "./panels/LauncherPanel";
-import { openLauncher, scheduleSave, setDock, WORKSPACE_ID } from "./workspace";
+import { ClosableTab } from "./panels/tabs";
+import { migrateOuterInspectors, openLauncher, scheduleSave, setDock, WORKSPACE_ID } from "./workspace";
 
 const components = {
-  launcher: LauncherPanel,
-  collection: CollectionPanel,
-  inspector: InspectorPanel,
+  launcher: guarded(LauncherPanel, "new tab"),
+  collection: guarded(CollectionTab, "collection tab"),
+  inspector: guarded(InspectorPanel, "inspector"),
 };
 
 function GroupActions(props: IDockviewHeaderActionsProps) {
@@ -78,6 +80,8 @@ export function App() {
       console.warn("could not restore workspace", err);
     }
     if (e.api.panels.length === 0) openLauncher();
+    // inner docks mount asynchronously; then move legacy outer inspectors into their tabs
+    setTimeout(migrateOuterInspectors, 500);
     e.api.onDidLayoutChange(scheduleSave);
     e.api.onDidRemovePanel((p) => {
       api.cancelOwner(p.id).catch(() => {});
@@ -100,6 +104,7 @@ export function App() {
           theme={themeAbyss}
           rightHeaderActionsComponent={GroupActions}
           watermarkComponent={Watermark}
+          defaultTabComponent={ClosableTab}
         />
       </main>
       <JobsBar />

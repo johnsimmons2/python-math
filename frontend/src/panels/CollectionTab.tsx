@@ -1,0 +1,90 @@
+// A collection tab in the outer workspace. It hosts its own inner dock: the list view (fixed)
+// plus inspector sub-tabs that can be split, re-tabbed, dragged or maximized within this tab.
+import {
+  DockviewReact,
+  themeAbyss,
+  type DockviewApi,
+  type DockviewReadyEvent,
+  type IDockviewPanelProps,
+} from "dockview-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api } from "../api/client";
+import { migrateRules } from "../views/rules";
+import { registerInnerDock, scheduleSave, VIEW_PANEL, type CollectionParams } from "../workspace";
+import { CollectionPanel } from "./CollectionPanel";
+import { InspectorPanel } from "./InspectorPanel";
+import { ClosableTab, FixedTab, InnerGroupActions } from "./tabs";
+import { TabContext } from "./tabContext";
+import { guarded } from "../components/ErrorBoundary";
+
+const innerComponents = { view: guarded(CollectionPanel, "list view"), inspector: guarded(InspectorPanel, "inspector") };
+const innerTabs = { fixed: FixedTab, closable: ClosableTab };
+
+export function CollectionTab(props: IDockviewPanelProps<CollectionParams>) {
+  const tabId = props.api.id;
+  const [params, setParams] = useState<CollectionParams>(() => ({
+    ...props.params,
+    rules: migrateRules(props.params),
+    colorBy: undefined,
+    tileProps: props.params.tileProps ?? [],
+    tileLayout: props.params.tileLayout ?? "grid",
+  }));
+  const paramsRef = useRef(params);
+  paramsRef.current = params;
+
+  const update = useCallback(
+    (patch: Partial<CollectionParams>) => {
+      const next = { ...paramsRef.current, ...patch };
+      paramsRef.current = next;
+      setParams(next);
+      props.api.updateParameters(next);
+      scheduleSave();
+    },
+    [props.api],
+  );
+
+  const inner = useRef<DockviewApi | null>(null);
+  useEffect(
+    () => () => {
+      registerInnerDock(tabId, null);
+      inner.current?.panels.forEach((p) => api.cancelOwner(p.id).catch(() => {}));
+    },
+    [tabId],
+  );
+
+  const onReady = (e: DockviewReadyEvent) => {
+    inner.current = e.api;
+    registerInnerDock(tabId, e.api);
+    const saved = paramsRef.current.inner;
+    if (saved) {
+      try {
+        e.api.fromJSON(saved);
+      } catch (err) {
+        console.warn("could not restore sub-tabs", err);
+      }
+    }
+    if (!e.api.getPanel(VIEW_PANEL)) {
+      e.api.addPanel({ id: VIEW_PANEL, component: "view", title: "List", tabComponent: "fixed" });
+    }
+    e.api.onDidLayoutChange(() => update({ inner: e.api.toJSON() }));
+    e.api.onDidRemovePanel((p) => {
+      api.cancelOwner(p.id).catch(() => {});
+      if (p.id === VIEW_PANEL) queueMicrotask(() => e.api.addPanel({ id: VIEW_PANEL, component: "view", title: "List", tabComponent: "fixed" }));
+    });
+  };
+
+  return (
+    <TabContext.Provider value={{ tabId, params, update }}>
+      <div className="inner-dock">
+        <DockviewReact
+          components={innerComponents}
+          tabComponents={innerTabs}
+          defaultTabComponent={ClosableTab}
+          rightHeaderActionsComponent={InnerGroupActions}
+          onReady={onReady}
+          theme={themeAbyss}
+        />
+      </div>
+    </TabContext.Provider>
+  );
+}

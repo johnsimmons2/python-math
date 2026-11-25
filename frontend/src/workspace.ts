@@ -18,11 +18,29 @@ export function getDock() {
   return dock;
 }
 
+let autosavePaused: string | null = null;
+const pauseListeners = new Set<(reason: string) => void>();
+
+/** Stop autosaving (after a crash) so a half torn-down layout never overwrites the saved one. */
+export function pauseAutosave(reason: string) {
+  if (autosavePaused) return;
+  autosavePaused = reason;
+  window.clearTimeout(saveTimer);
+  console.warn("[numlab] autosave paused:", reason);
+  pauseListeners.forEach((f) => f(reason));
+}
+export function onAutosavePaused(f: (reason: string) => void) {
+  pauseListeners.add(f);
+  if (autosavePaused) f(autosavePaused);
+  return () => pauseListeners.delete(f);
+}
+window.addEventListener("error", (e) => pauseAutosave(e.message || "uncaught error"));
+
 export function scheduleSave() {
-  if (!dock) return;
+  if (!dock || autosavePaused) return;
   window.clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => {
-    if (dock) api.putWorkspace(WORKSPACE_ID, { layout: dock.toJSON() }).catch(() => {});
+    if (dock && !autosavePaused) api.putWorkspace(WORKSPACE_ID, { layout: dock.toJSON() }).catch(() => {});
   }, 600);
 }
 
@@ -39,6 +57,7 @@ export type CollectionParams = {
   tileProps?: string[];
   tileLayout?: "grid" | "row";
   statsScope?: { scope: "page" | "all"; sample: number };
+  inner?: any; // serialized inner dock layout (list view + inspector sub-tabs)
 };
 
 export type InspectorParams = {
@@ -73,13 +92,25 @@ export function openCollection(spec: CollectionSpec, title: string, replacePanel
   if (replacePanelId) dock.getPanel(replacePanelId)?.api.close();
 }
 
-/** Open (or retarget) the inspector beside a collection tab. newTab keeps the old one open. */
+// Each collection tab hosts its own inner dock (the list view + its inspector sub-tabs).
+const innerDocks = new Map<string, DockviewApi>();
+export function registerInnerDock(tabId: string, api: DockviewApi | null) {
+  if (api) innerDocks.set(tabId, api);
+  else innerDocks.delete(tabId);
+}
+export const VIEW_PANEL = "view";
+
+/**
+ * Open (or retarget) an inspector sub-tab inside the collection tab it came from. The first one
+ * splits to the right of the list; newTab adds another sub-tab beside the existing inspector.
+ */
 export function openInspector(sourceId: string, sourceTitle: string, cls: string, item: Item, newTab = false) {
-  if (!dock) return;
+  const inner = innerDocks.get(sourceId);
+  if (!inner) return;
   const params: InspectorParams = { cls, item, source: sourceId, sourceTitle };
   const title = `${shortText(item.v, 14)}`;
-  const mainId = `insp-${sourceId}`;
-  const existing = dock.getPanel(mainId);
+  const mainId = `${sourceId}:insp`;
+  const existing = inner.getPanel(mainId) ?? inner.panels.find((p) => p.id !== VIEW_PANEL);
   if (existing && !newTab) {
     existing.api.updateParameters(params);
     existing.api.setTitle(title);
@@ -87,13 +118,23 @@ export function openInspector(sourceId: string, sourceTitle: string, cls: string
     scheduleSave();
     return;
   }
-  dock.addPanel({
-    id: existing ? uid("insp") : mainId,
+  inner.addPanel({
+    id: existing ? `${sourceId}:${uid("insp")}` : mainId,
     component: "inspector",
     title,
     params,
-    position: existing
-      ? { referencePanel: existing.id, direction: "within" }
-      : { referencePanel: sourceId, direction: "right" },
+    position: existing ? { referencePanel: existing.id, direction: "within" } : { referencePanel: VIEW_PANEL, direction: "right" },
   });
+}
+
+/** Inspector panels saved by older versions lived in the outer dock; move them into their tab. */
+export function migrateOuterInspectors() {
+  if (!dock) return;
+  for (const p of [...dock.panels]) {
+    if (p.api.component !== "inspector") continue;
+    const params = p.params as InspectorParams | undefined;
+    if (!params?.source || !innerDocks.has(params.source)) continue; // tab not mounted yet: leave as is
+    openInspector(params.source, params.sourceTitle, params.cls, params.item, true);
+    p.api.close();
+  }
 }

@@ -37,7 +37,16 @@ Name: **numlab**. The original `uni` code lives in `legacy/` and was ported into
   - **Navigation:** pan and zoom on the number line and on single-row tiles. Tiles can show property sub-tiles.
   - **Inspector:** hovering a property enlarges matching objects in the list. Ctrl+click opens a dialog that builds a with/without subset. That subset is a new `filter` collection kind, materialized by `api/scans.py` with parallel `scan_chunk` jobs.
   - **Statistics view:** summary, absent properties, numeric/boolean/category tables and charts, for the page or a sampled whole set.
-- **Tests:** `backend/tests`, 19 tests. They cover the watchdog kill, timeout blame, caching, sieve correctness and known values from number theory.
+- **Nested sub-tabs** (`frontend/src/panels/CollectionTab.tsx`):
+  - Each collection tab hosts its own inner dock: a fixed "List" sub-tab plus inspector sub-tabs.
+  - Sub-tabs can be split, tabbed, dragged, or maximized (⤢) to fill the tab.
+  - The inner layout is saved in the tab's params.
+  - Middle-click closes any tab or sub-tab.
+- **Layout safety:**
+  - Every panel has an error boundary.
+  - Autosave pauses after any uncaught error.
+  - The backend keeps up to 200 earlier layouts, at most one snapshot per 30 s. They are restorable from ⚙ → Layout history.
+- **Tests:** `backend/tests`, 20 tests. They cover the watchdog kill, timeout blame, caching, sieve correctness and known values from number theory.
 
 ---
 

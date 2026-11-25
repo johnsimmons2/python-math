@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, type Health, type JobInfo } from "../api/client";
 import { useApp } from "../api/live";
+import { onAutosavePaused, pauseAutosave, WORKSPACE_ID } from "../workspace";
 
 function elapsed(j: JobInfo) {
   const end = j.finished ?? Date.now() / 1000;
@@ -16,6 +17,14 @@ export function JobsBar() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settings, setSettings] = useState<Record<string, any> | null>(null);
   const [, tick] = useState(0);
+  const [history, setHistory] = useState<{ hid: number; saved_at: number; titles: string[] }[]>([]);
+  const [paused, setPaused] = useState<string | null>(null);
+  useEffect(() => {
+    const off = onAutosavePaused(setPaused);
+    return () => {
+      off();
+    };
+  }, []);
 
   useEffect(() => {
     const load = () => api.health().then(setHealth).catch(() => {});
@@ -34,7 +43,10 @@ export function JobsBar() {
 
   const openSettings = async () => {
     setSettingsOpen(!settingsOpen);
-    if (!settingsOpen) setSettings((await api.settings()).settings);
+    if (!settingsOpen) {
+      setSettings((await api.settings()).settings);
+      setHistory((await api.workspaceHistory(WORKSPACE_ID)).history);
+    }
   };
   const saveSetting = async (k: string, v: any) => setSettings((await api.putSettings({ [k]: v })).settings);
 
@@ -106,6 +118,26 @@ export function JobsBar() {
           <div className="muted small">
             Workers: {settings.interactive_workers} interactive + {settings.batch_workers} batch (change requires restart)
           </div>
+          <b>Layout history</b>
+          <div className="history-list">
+            {history.length === 0 && <div className="muted small">No earlier layouts saved yet.</div>}
+            {history.slice(0, 12).map((h) => (
+              <div key={h.hid} className="history-row" title={h.titles.join(" · ")}>
+                <span>{new Date(h.saved_at * 1000).toLocaleString()}</span>
+                <span className="muted small">{h.titles.length} tabs</span>
+                <button
+                  className="link"
+                  onClick={async () => {
+                    pauseAutosave("restoring an earlier layout");
+                    await api.restoreWorkspace(WORKSPACE_ID, h.hid);
+                    location.reload();
+                  }}
+                >
+                  restore
+                </button>
+              </div>
+            ))}
+          </div>
           <b>Watchdog tests</b>
           <div className="row">
             <button onClick={() => api.debug("hang").then(() => setOpen(true))}>Run a hung job</button>
@@ -131,6 +163,11 @@ export function JobsBar() {
           </>
         )}
         <span className="spacer" />
+        {paused && (
+          <span className="warn" title={paused}>
+            autosave paused (reload to resume)
+          </span>
+        )}
         {failed.length > 0 && <span className="warn">{failed.length} failed</span>}
         <button className={`jobs-btn ${active.length ? "busy" : ""}`} onClick={() => setOpen(!open)}>
           {active.length ? (

@@ -252,6 +252,16 @@ def create_app(data_dir=None, settings_override: dict | None = None) -> FastAPI:
     def get_workspace(ws_id: str):
         return S.store.get_workspace(ws_id) or {"id": ws_id, "name": ws_id, "state": None}
 
+    @app.get("/api/workspace/{ws_id}/history")
+    def workspace_history(ws_id: str):
+        return {"history": S.store.workspace_history(ws_id)}
+
+    @app.post("/api/workspace/{ws_id}/restore/{hid}")
+    def restore_workspace(ws_id: str, hid: int):
+        if not S.store.restore_workspace(ws_id, hid):
+            raise HTTPException(404)
+        return {"ok": True}
+
     @app.put("/api/workspace/{ws_id}")
     def put_workspace(ws_id: str, data: dict):
         S.store.put_workspace(ws_id, data.get("name", ws_id), data.get("state") or {})

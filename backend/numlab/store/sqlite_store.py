@@ -53,6 +53,12 @@ CREATE TABLE IF NOT EXISTS workspaces (
     state TEXT NOT NULL,
     updated_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS workspace_history (
+    hid INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL,
+    state TEXT NOT NULL,
+    saved_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -210,12 +216,50 @@ class Store:
             return None
         return {"id": ws_id, "name": r[0], "state": json.loads(r[1]), "updated_at": r[2]}
 
+    HISTORY_KEEP = 200
+    HISTORY_MIN_GAP = 30.0  # seconds between history snapshots of a workspace
+
     def put_workspace(self, ws_id: str, name: str, state: dict):
+        """Save a workspace; the previous state is kept in history (at most one snapshot per
+        HISTORY_MIN_GAP seconds, last HISTORY_KEEP kept) so a bad save can be undone."""
+        prev = self.get_workspace(ws_id)
+        if prev and prev["state"] and prev["state"] != state:
+            last = self._conn().execute(
+                "SELECT MAX(saved_at) FROM workspace_history WHERE id=?", (ws_id,)
+            ).fetchone()[0]
+            if last is None or time.time() - last >= self.HISTORY_MIN_GAP:
+                self._write(
+                    "INSERT INTO workspace_history(id, state, saved_at) VALUES (?,?,?)",
+                    [(ws_id, json.dumps(prev["state"]), prev["updated_at"])],
+                )
+                self._write(
+                    "DELETE FROM workspace_history WHERE id=? AND hid NOT IN "
+                    "(SELECT hid FROM workspace_history WHERE id=? ORDER BY hid DESC LIMIT ?)",
+                    [(ws_id, ws_id, self.HISTORY_KEEP)],
+                )
         self._write(
             "INSERT OR REPLACE INTO workspaces(id, name, state, updated_at) VALUES (?,?,?,?)",
             [(ws_id, name, json.dumps(state), time.time())],
             wait=True,
         )
+
+    def workspace_history(self, ws_id: str) -> list[dict]:
+        rows = self._conn().execute(
+            "SELECT hid, state, saved_at FROM workspace_history WHERE id=? ORDER BY hid DESC", (ws_id,)
+        ).fetchall()
+        out = []
+        for hid, state, saved_at in rows:
+            st = json.loads(state)
+            panels = ((st.get("layout") or {}).get("panels") or {}).values()
+            out.append({"hid": hid, "saved_at": saved_at, "titles": [p.get("title") for p in panels]})
+        return out
+
+    def restore_workspace(self, ws_id: str, hid: int) -> bool:
+        r = self._conn().execute("SELECT state FROM workspace_history WHERE id=? AND hid=?", (ws_id, hid)).fetchone()
+        if not r:
+            return False
+        self.put_workspace(ws_id, ws_id, json.loads(r[0]))
+        return True
 
     def get_settings(self) -> dict:
         return {k: json.loads(v) for k, v in self._conn().execute("SELECT key, value FROM settings")}

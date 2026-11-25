@@ -1,28 +1,22 @@
-import type { IDockviewPanelProps } from "dockview-react";
 import { useEffect, useMemo, useState, type MouseEvent } from "react";
 import { api, type CollectionSpec } from "../api/client";
 import { useApp } from "../api/live";
 import type { Item } from "../api/wire";
 import { RulesEditor } from "../components/RulesEditor";
 import { viewsFor } from "../views";
-import { activeRules, migrateRules, ruleToCond, useRows, type Rule } from "../views/rules";
+import { activeRules, ruleToCond, useRows, type Rule } from "../views/rules";
 import { StatsView } from "../views/StatsView";
-import { openCollection, openInspector, scheduleSave, type CollectionParams } from "../workspace";
+import { openCollection, openInspector } from "../workspace";
+import { useTab } from "./tabContext";
 
 const PAGE_SIZES = [100, 500, 2000, 10000];
 
-export function CollectionPanel(props: IDockviewPanelProps<CollectionParams>) {
-  const p = props.params;
-  const cls = p.spec.cls ?? "integer";
+/** The list view of a collection tab (the fixed "List" sub-tab of its inner dock). */
+export function CollectionPanel() {
+  const { tabId, params: state, update } = useTab();
+  const cls = state.spec.cls ?? "integer";
   const meta = useApp((s) => s.meta);
   const hover = useApp((s) => s.hover);
-  const [state, setState] = useState<CollectionParams>(() => ({
-    ...p,
-    rules: migrateRules(p),
-    colorBy: undefined,
-    tileProps: p.tileProps ?? [],
-    tileLayout: p.tileLayout ?? "grid",
-  }));
   const [data, setData] = useState<{ length: number; offset: number; items: Item[] } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -31,22 +25,13 @@ export function CollectionPanel(props: IDockviewPanelProps<CollectionParams>) {
   const [popover, setPopover] = useState<"rules" | "tileProps" | null>(null);
   const [hiddenTotal, setHiddenTotal] = useState<{ key: string; n: number | null; busy: boolean } | null>(null);
 
-  const update = (patch: Partial<CollectionParams>) => {
-    setState((s) => {
-      const next = { ...s, ...patch };
-      props.api.updateParameters(next);
-      return next;
-    });
-    scheduleSave();
-  };
-
   const specKey = JSON.stringify(state.spec);
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
     api
-      .window(state.spec, state.page * state.pageSize, state.pageSize, props.api.id)
+      .window(state.spec, state.page * state.pageSize, state.pageSize, tabId)
       .then((d) => !cancelled && setData(d))
       .catch((e) => !cancelled && setError(e.message))
       .finally(() => !cancelled && setLoading(false));
@@ -61,9 +46,9 @@ export function CollectionPanel(props: IDockviewPanelProps<CollectionParams>) {
   const view = views.find((v) => v.id === state.view) ?? views[0];
   const rules = state.rules ?? [];
   const tileProps = view.id === "tiles" ? (state.tileProps ?? []) : [];
-  const myHover = hover && hover.source === props.api.id ? { prop: hover.prop, value: hover.value } : null;
+  const myHover = hover && hover.source === tabId ? { prop: hover.prop, value: hover.value } : null;
 
-  const { rows, hidden } = useRows(cls, data?.items ?? [], data?.offset ?? 0, rules, tileProps, props.api.id, myHover);
+  const { rows, hidden } = useRows(cls, data?.items ?? [], data?.offset ?? 0, rules, tileProps, tabId, myHover);
 
   const length = data?.length ?? 0;
   const pages = Math.max(1, Math.ceil(length / state.pageSize));
@@ -71,7 +56,7 @@ export function CollectionPanel(props: IDockviewPanelProps<CollectionParams>) {
 
   const onSelect = (item: Item, e: MouseEvent) => {
     setSelected(item.id);
-    openInspector(props.api.id, state.title, cls, item, e.ctrlKey || e.metaKey);
+    openInspector(tabId, state.title, cls, item, e.ctrlKey || e.metaKey);
   };
 
   // hidden objects across the whole set = a backend filter over the hide rules
@@ -87,12 +72,12 @@ export function CollectionPanel(props: IDockviewPanelProps<CollectionParams>) {
   const countHiddenTotal = () => {
     setHiddenTotal({ key: hideKey, n: null, busy: true });
     api
-      .describe(hideSpec(false), props.api.id)
+      .describe(hideSpec(false), tabId)
       .then((d) => setHiddenTotal({ key: hideKey, n: d.length, busy: false }))
       .catch(() => setHiddenTotal(null));
   };
   const openVisible = async () => {
-    const d = await api.describe(hideSpec(true), props.api.id);
+    const d = await api.describe(hideSpec(true), tabId);
     openCollection(d.spec, d.title);
   };
 
@@ -232,7 +217,7 @@ export function CollectionPanel(props: IDockviewPanelProps<CollectionParams>) {
             spec={state.spec}
             offset={data.offset}
             limit={state.pageSize}
-            owner={props.api.id}
+            owner={tabId}
             meta={propMeta}
             initial={state.statsScope ?? { scope: "page", sample: 10_000 }}
             onScope={(s) => update({ statsScope: s })}
