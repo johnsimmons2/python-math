@@ -305,6 +305,17 @@ class CollectionService:
                 if c < 1:
                     raise UserError("count must be at least 1")
             return {"kind": "sequence", "cls": seq.cls, "name": name, "params": params}
+        if kind == "oeis":
+            from numlab import oeis
+
+            try:
+                anum = oeis.parse_anum(str(spec.get("anum", "")))
+                seq = oeis.sequence(self.data_dir, anum)
+            except FileNotFoundError:
+                raise UserError("the local OEIS copy is not installed yet (open an OEIS panel to install it)") from None
+            except (KeyError, ValueError) as e:
+                raise UserError(str(e).strip("'\"")) from None
+            return {"kind": "oeis", "cls": "integer", "anum": seq["anum"]}
         if kind == "setop":
             op = spec.get("op")
             if op not in SETOPS:
@@ -343,6 +354,9 @@ class CollectionService:
             return f"{_short(spec['start'])}..{_short(spec['stop'])}{step}"
         if k == "filter":
             return self.scanner.title(spec)
+        if k == "oeis":
+            seq = self._oeis(spec)
+            return f"{seq['anum']} · {_short_title(seq['name'] or 'OEIS sequence')}"
         if k == "setop":
             na, nb = (_short_title(t) for t in spec["names"])
             return {"and": f"{na} ∩ {nb}", "or": f"{na} ∪ {nb}", "a_minus_b": f"{na} − {nb}",
@@ -407,6 +421,15 @@ class CollectionService:
         except ValueError as e:
             raise UserError(str(e)) from None
 
+    def _oeis(self, spec) -> dict:
+        from numlab import oeis
+
+        hit = self._window_cache.get(("oeis", spec["anum"]))
+        if hit is None:
+            hit = oeis.sequence(self.data_dir, oeis.parse_anum(spec["anum"]))
+            self._window_cache[("oeis", spec["anum"])] = hit
+        return hit
+
     async def all_items(self, spec, owner) -> list[int]:
         n = await self.length(spec, owner)
         if n > MAX_SET_SIDE:
@@ -461,6 +484,8 @@ class CollectionService:
             return len((await self._filtered(spec, owner))["items"])
         if k == "setop":
             return len(await self._setop(spec, owner))
+        if k == "oeis":
+            return len(self._oeis(spec)["terms"])
         seq = REGISTRY.sequences[spec["name"]]
         p = spec["params"]
         if seq.special == "primes":
@@ -484,6 +509,8 @@ class CollectionService:
             return (await self._filtered(spec, owner))["items"][offset : offset + limit]
         if k == "setop":
             return (await self._setop(spec, owner))[offset : offset + limit]
+        if k == "oeis":
+            return self._oeis(spec)["terms"][offset : offset + limit]
         seq = REGISTRY.sequences[spec["name"]]
         p = spec["params"]
         if seq.special == "primes":

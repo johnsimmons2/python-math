@@ -460,3 +460,21 @@ label.inline { display: flex; gap: 6px; align-items: center; color: var(--muted)
 .px-where { color: var(--accent); }
 .px-item mark { background: rgba(240, 184, 90, 0.35); color: var(--text); border-radius: 2px; }
 .px-page { flex: 1; min-width: 0; }
+
+/* ---------------------------------------------------------------- OEIS */
+.oeis-open { margin-bottom: 14px; }
+.oeis-open input { width: 280px; }
+.oeis-panel { display: flex; flex-direction: column; overflow: hidden; }
+.oeis-install { max-width: 720px; line-height: 1.55; }
+.oeis-install h3 { margin: 12px 0 6px; }
+.oeis-install code { font-size: 12px; }
+.oeis-result { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 8px 0; display: flex; flex-direction: column; gap: 4px; background: var(--panel-2); }
+.oeis-head { align-items: center; }
+.oeis-head .anum { font-family: var(--mono); font-weight: 700; color: var(--accent); }
+.oeis-name { flex: 1; min-width: 0; }
+.kind { font-size: 11px; border-radius: 10px; padding: 0 8px; border: 1px solid var(--line); white-space: nowrap; }
+.kind.k-match { color: var(--true); border-color: rgba(79, 209, 139, 0.5); background: var(--true-bg); }
+.kind.k-rel { color: var(--accent); border-color: var(--accent-2); }
+.kind.k-part { color: var(--warn); border-color: rgba(240, 184, 90, 0.5); }
+.oeis-terms .chip.agree { background: var(--true-bg); border-color: rgba(79, 209, 139, 0.45); }
+.oeis-terms .chip.differ { background: var(--only-a-bg); border-color: rgba(229, 72, 77, 0.5); }

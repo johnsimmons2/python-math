@@ -197,3 +197,33 @@ def test_all_prop_docs(client):
     assert len(docs) == len(client.get("/api/meta").json()["props"]["integer"]) and "euler_phi" in names
     assert all(d["doc"]["summary"] and d["code"] for d in docs)
     assert client.get("/api/props/nope").status_code == 404
+
+
+def test_oeis_api(client):
+    import sys
+    from pathlib import Path
+
+    from numlab import oeis
+    from numlab.api.app import S
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    from test_oeis import write_fixture
+
+    data_dir = S.collections.data_dir
+    assert client.get("/api/oeis/status").json()["installed"] is False
+    r = client.post("/api/oeis/match", json={"spec": {"kind": "range", "start": 1, "stop": 10}})
+    assert r.status_code == 422
+    write_fixture(data_dir)
+    oeis.build_index(data_dir)
+    assert client.get("/api/oeis/status").json()["installed"] is True
+
+    primes = {"kind": "sequence", "name": "primes", "params": {"upto": 5000}}
+    r = client.post("/api/oeis/match", json={"spec": primes}).json()
+    assert r["results"][0]["anum"] == "A000040" and r["cached"] is False and r["total_items"] == 669
+    assert client.post("/api/oeis/match", json={"spec": primes}).json()["cached"] is True
+
+    d = client.post("/api/collections/describe", json={"spec": {"kind": "oeis", "anum": "https://oeis.org/A000045"}}).json()
+    assert d["length"] == 35 and d["title"].startswith("A000045") and d["spec"]["anum"] == "A000045"
+    w = client.post("/api/collections/window", json={"spec": d["spec"], "limit": 6}).json()
+    assert [i["v"] for i in w["items"]] == [0, 1, 1, 2, 3, 5]
+    assert client.get("/api/oeis/seq/A999999").status_code == 404

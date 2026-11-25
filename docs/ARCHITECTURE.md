@@ -70,7 +70,7 @@ Name: **numlab**. The original `uni` code lives in `legacy/` and was ported into
   - Every panel has an error boundary.
   - Autosave pauses after any uncaught error.
   - The backend keeps up to 200 earlier layouts, at most one snapshot per 30 s. They are restorable from ⚙ → Layout history.
-- **Tests:** `backend/tests`, 23 tests. They cover the watchdog kill, timeout blame, caching, sieve correctness and known values from number theory.
+- **Tests:** `backend/tests`, 31 tests. They cover the watchdog kill, timeout blame, caching, sieve correctness and known values from number theory.
 
 ---
 
@@ -565,6 +565,20 @@ python-math/
 - Extra terms come from the downloaded data only. If more are wanted later, use the `oeisdata` repository rather than per-sequence b-file requests.
 
 **Why it is small.** `stripped.gz` holds only each sequence's *data line*, the first few dozen terms that OEIS stores in its `data` field (a few hundred characters). It leaves out comments, formulas, programs, references and long b-file term lists. About 400k sequences × roughly 150 bytes ≈ 60 MB uncompressed, and the gzip is several times smaller. That data line is exactly what OEIS's own search matches against, so it is enough for lookup. The full content, with b-files of up to tens of thousands of terms per sequence, is much larger and lives in `oeisdata`. Its size is unverified.
+
+**Implemented (2026-11-25).** This lives in `backend/numlab/oeis.py`, `panels/OeisPanel.tsx` and the OEIS sub-tab on every collection tab.
+- **Install.** An explicit in-app button downloads `stripped.gz` and `names.gz`. Parsing produces `data/oeis/oeis.db` (terms and names) and a sorted, memory-mapped index of 3-term windows (`idx_h/s/p.npy`).
+- **Matching a long set against short stored prefixes.** A 10,000-item set can only be checked against the terms OEIS stores, so:
+  1. *Candidates:* the first 400 three-term windows of the set vote for (sequence, alignment) pairs. Windows hitting more than 3,000 sequences, such as 1,2,3, are skipped.
+  2. *Verification:*
+     - *aligned:* the overlapping terms agree in order (or a long run agrees, then the first difference is reported);
+     - *value range:* for strictly increasing sequences, the set is compared within OEIS's stored value range (same values / subset / superset).
+  3. *Score:* each agreeing term is weighted by log₁₀(|t|+2), so specific terms count more. Mismatches are penalised; full agreement and direct (untransformed) matches get a bonus.
+  4. *Coverage* is always reported: how many of the set's items were compared, and how many lie beyond the stored data and are therefore unverified offline.
+  5. *Transforms:* the set divided by its common factor, signs ignored, sorted, and first differences.
+- **Caching.** Results are cached per (terms, total, index version, matcher version).
+- **New collection kind** `oeis` opens any A-number or link as a tab. The New tab page has an input for it, and results offer *open as tab* and *compare with this tab*.
+- **Tests:** `tests/test_oeis.py` runs against a fixture shaped like the real files. No network is used.
 
 **Feasibility verdict.** This is feasible as long as the app doesn't call OEIS search directly. Open decisions before implementation:
 - Are you comfortable with an approximately 60 + 30 MB bulk download (plus index) stored locally?

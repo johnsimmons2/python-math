@@ -20,6 +20,7 @@ export function LauncherPanel(props: IDockviewPanelProps) {
   const [range, setRange] = useState({ start: "1", stop: "1000", step: "1" });
   const [seqName, setSeqName] = useState("primes");
   const [seqParams, setSeqParams] = useState<Record<string, string>>({});
+  const [anum, setAnum] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ msg: string; size?: boolean } | null>(null);
 
@@ -78,6 +79,17 @@ export function LauncherPanel(props: IDockviewPanelProps) {
         <button className="tool-card" onClick={() => openPropExplorer(props.api.id)}>
           <b>ⓘ Properties explorer</b>
           <span className="muted small">Browse and search every property, read how each is calculated, add notes and sections, edit documentation.</span>
+        </button>
+      </div>
+      <div className="row oeis-open">
+        <input
+          placeholder="OEIS A-number or link, e.g. A000045"
+          value={anum}
+          onChange={(e) => setAnum(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && anum.trim() && open({ kind: "oeis", anum: anum.trim() })}
+        />
+        <button disabled={!anum.trim() || busy} onClick={() => open({ kind: "oeis", anum: anum.trim() })}>
+          Open OEIS sequence
         </button>
       </div>
       <h4 className="launch-sub">Explore a collection</h4>

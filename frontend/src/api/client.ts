@@ -31,7 +31,35 @@ export type CollectionSpec =
   | { kind: "range"; start: string; stop: string; step: string; cls?: string }
   | { kind: "sequence"; name: string; params: Record<string, any>; cls?: string }
   | { kind: "filter"; base: CollectionSpec; where: Cond[]; mode?: "all" | "any"; negate?: boolean; cls?: string }
-  | { kind: "setop"; op: SetOp; a: CollectionSpec; b: CollectionSpec; names?: string[]; cls?: string };
+  | { kind: "setop"; op: SetOp; a: CollectionSpec; b: CollectionSpec; names?: string[]; cls?: string }
+  | { kind: "oeis"; anum: string; cls?: string };
+
+export type OeisStatus = {
+  installed: boolean;
+  files: Record<string, number | null>;
+  index: { sequences: number; windows: number; built_at: number; version: number } | null;
+  job: JobInfo | null;
+  last_error: string | null;
+  sources: Record<string, string>;
+};
+
+export type OeisResult = {
+  anum: string;
+  name: string;
+  variant: string;
+  kind: "aligned" | "same-values" | "subset" | "superset" | "partial";
+  score: number;
+  stored_terms: number;
+  stored_max: Wire;
+  alignment: { overlap: number; agree: number; mismatch: number; run: number; start: number; t_start: number; offset: number;
+    first_bad: { index: number; yours: Wire; oeis: Wire; oeis_index: number } | null };
+  value_range: { lo: Wire; hi: Wire; both: number; only_yours: number; only_oeis: number; relation: string;
+    examples_only_yours: Wire[]; examples_only_oeis: Wire[] } | null;
+  coverage: { checked: number; query_items: number; total_items: number; unchecked: number; checked_upto_value: Wire };
+  preview: Wire[];
+};
+
+export type OeisMatch = { results: OeisResult[]; sequences: number; index_version: number; query_terms: number; total_items: number; cached: boolean };
 
 export type SetOp = "and" | "or" | "a_minus_b" | "b_minus_a" | "xor";
 
@@ -152,6 +180,9 @@ export const api = {
     req<{ spec: CollectionSpec; title: string; length: number; failed: number; hash: string }>("POST", "/api/collections/describe", { spec, owner }),
   compare: (body: { a: CollectionSpec; b: CollectionSpec; props?: string[] | null; sample?: number; owner?: string }) =>
     req<Comparison>("POST", "/api/collections/compare", body),
+  oeisStatus: () => req<OeisStatus>("GET", "/api/oeis/status"),
+  oeisInstall: (rebuildOnly = false) => req<{ job: JobInfo }>("POST", "/api/oeis/install", { rebuild_only: rebuildOnly }),
+  oeisMatch: (spec: CollectionSpec, owner?: string, limit = 10_000) => req<OeisMatch>("POST", "/api/oeis/match", { spec, owner, limit }),
   stats: (body: { spec: CollectionSpec; props?: string[] | null; scope: "page" | "all"; offset?: number; limit?: number; sample?: number; owner?: string }) =>
     req<Stats>("POST", "/api/collections/stats", body),
   window: (spec: CollectionSpec, offset: number, limit: number, owner?: string) =>

@@ -226,6 +226,18 @@ export function openPropExplorer(replacePanelId?: string) {
   if (replacePanelId) dock.getPanel(replacePanelId)?.api.close();
 }
 
+/** Open a comparison tab for two collection specs (e.g. a tab vs an OEIS sequence). */
+export function openCompareSpecs(a: { title: string; spec: CollectionSpec }, b: { title: string; spec: CollectionSpec }) {
+  if (!dock) return;
+  dock.addPanel({
+    id: uid("cmp"),
+    component: "compare",
+    title: `${a.title} vs ${b.title}`,
+    params: { a, b, sample: 10_000, skipExpensive: true },
+    position: dock.activePanel ? { referencePanel: dock.activePanel.id, direction: "within" } : undefined,
+  });
+}
+
 export function collectionTabs(): { id: string; title: string }[] {
   if (!dock) return [];
   return dock.panels.filter((p) => p.api.component === "collection").map((p) => ({ id: p.id, title: p.api.title ?? p.id }));

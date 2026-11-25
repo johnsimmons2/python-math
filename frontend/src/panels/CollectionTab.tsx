@@ -17,11 +17,13 @@ import { ClosableTab, FixedTab, InnerGroupActions } from "./tabs";
 import { TabContext } from "./tabContext";
 import { guarded } from "../components/ErrorBoundary";
 import { GraphInfoPanel } from "../views/graph/GraphInfoPanel";
+import { OeisPanel } from "./OeisPanel";
 
 const innerComponents = {
   view: guarded(CollectionPanel, "list view"),
   inspector: guarded(InspectorPanel, "inspector"),
   graphinfo: guarded(GraphInfoPanel, "graph info"),
+  oeis: guarded(OeisPanel, "OEIS"),
 };
 const innerTabs = { fixed: FixedTab, closable: ClosableTab };
 

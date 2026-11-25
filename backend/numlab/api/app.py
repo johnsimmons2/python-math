@@ -61,6 +61,10 @@ class StatsIn(SpecIn):
     sample: int = 10_000
 
 
+class OeisMatchIn(SpecIn):
+    limit: int = 10_000
+
+
 class GroupIn(SpecIn):
     prop: str
     scope: str = "page"
@@ -109,6 +113,8 @@ def create_app(data_dir=None, settings_override: dict | None = None) -> FastAPI:
         S.compute = ComputeService(S.sup, S.store, S.settings, S.hub)
         S.collections = CollectionService(S.sup, S.store, S.primes, S.objects, S.settings)
         S.collections.scanner = Scanner(S.collections, S.sup, S.store, S.settings)
+        S.collections.data_dir = data_dir
+        S.oeis_job = None
         S.store.register_props([p.meta() for ps in REGISTRY.props.values() for p in ps.values()])
 
         async def probe_gpu():
@@ -215,6 +221,65 @@ def create_app(data_dir=None, settings_override: dict | None = None) -> FastAPI:
         return await S.collections.scanner.groupby(
             spec, body.prop, body.scope, body.offset, min(body.limit, 20_000), max(100, min(body.sample, 200_000)), body.owner
         )
+
+    # ------------------------------------------------------------------ OEIS (offline)
+    @app.get("/api/oeis/status")
+    def oeis_status():
+        from numlab import oeis
+
+        job = S.oeis_job
+        return {**oeis.status(data_dir), "job": job.info() if job and job.state in ("queued", "running") else None,
+                "last_error": job.error if job and job.state == "failed" else None, "sources": oeis.SOURCES}
+
+    @app.post("/api/oeis/install")
+    def oeis_install(body: dict | None = None):
+        if S.oeis_job and S.oeis_job.state in ("queued", "running"):
+            return {"job": S.oeis_job.info()}
+        download = not (body or {}).get("rebuild_only", False)
+        S.oeis_job = S.sup.submit(
+            "oeis_install", {"download": download}, pool="batch", priority=30,
+            label="OEIS: download + build local index" if download else "OEIS: rebuild local index",
+            inactivity_timeout=max(120.0, S.settings.inactivity_timeout),
+        )
+        return {"job": S.oeis_job.info()}
+
+    @app.post("/api/oeis/match")
+    async def oeis_match(body: OeisMatchIn):
+        import hashlib
+        import json as _json
+
+        from numlab import oeis
+
+        st = oeis.status(data_dir)
+        if not st["installed"]:
+            raise UserError("the local OEIS copy is not installed yet")
+        spec = S.collections.normalize(body.spec)
+        n = await S.collections.length(spec, body.owner)
+        terms = await S.collections.window(spec, 0, min(n, max(10, min(body.limit, 20_000))), body.owner)
+        key = "oeis:" + hashlib.sha1(
+            _json.dumps([str(t) for t in terms] + [n, st["index"]["version"], oeis.MATCHER_VERSION]).encode()
+        ).hexdigest()
+        cached = await asyncio.to_thread(S.store.get_seq, key)
+        if cached is not None:
+            return {**cached, "cached": True}
+        job = S.sup.submit("oeis_match", {"terms": terms, "total": n}, pool="interactive", owner=body.owner,
+                           label=f"OEIS lookup ({len(terms):,} terms)")
+        res = to_wire(await asyncio.wrap_future(job.future))
+        res = {**res, "query_terms": len(terms), "total_items": n}
+        await asyncio.to_thread(S.store.put_seq, key, res)
+        return {**res, "cached": False}
+
+    @app.get("/api/oeis/seq/{anum}")
+    def oeis_seq(anum: str):
+        from numlab import oeis
+
+        try:
+            s = oeis.sequence(data_dir, oeis.parse_anum(anum))
+        except FileNotFoundError:
+            raise UserError("the local OEIS copy is not installed yet") from None
+        except (KeyError, ValueError) as e:
+            raise HTTPException(404, str(e)) from None
+        return to_wire(s)
 
     @app.post("/api/collections/stats")
     async def stats(body: StatsIn):

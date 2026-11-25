@@ -95,6 +95,23 @@ def scan_chunk(ctx, cls: str, items: list, props: list[str] | None = None, where
     return {"match": match, "values": cols}
 
 
+def oeis_install(ctx, download: bool = True):
+    """Download the OEIS bulk files (only when the user asked) and build the local index."""
+    from numlab import oeis
+
+    tick = lambda done=None, total=None, msg=None: ctx.tick(done, total, msg)  # noqa: E731
+    if download:
+        oeis.download(_data_dir, tick)
+    ctx.tick(0, None, "building index")
+    return oeis.build_index(_data_dir, tick)
+
+
+def oeis_match(ctx, terms: list, total: int):
+    from numlab import oeis
+
+    return oeis.match(_data_dir, terms, total_items=total, tick=lambda: ctx.tick())
+
+
 def sequence_window(ctx, name: str, params: dict, offset: int, limit: int):
     from numlab.core.registry import REGISTRY
 
@@ -178,6 +195,8 @@ TASKS = {
     for f in (
         compute_props,
         scan_chunk,
+        oeis_install,
+        oeis_match,
         sequence_window,
         sequence_generate,
         sieve_block,

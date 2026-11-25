@@ -7,7 +7,7 @@ import { PropHover } from "../components/PropLabel";
 import { viewsFor } from "../views";
 import { activeRules, ruleToCond, useRows, type Rule } from "../views/rules";
 import { StatsView } from "../views/StatsView";
-import { openCollection, openInspector } from "../workspace";
+import { openCollection, openInnerPanel, openInspector } from "../workspace";
 import { useTab } from "./tabContext";
 
 const PAGE_SIZES = [100, 500, 2000, 10000];
@@ -154,6 +154,12 @@ export function CollectionPanel() {
             )}
           </>
         )}
+        <button
+          title="Find OEIS sequences that fit this tab (offline, local copy of OEIS)"
+          onClick={() => openInnerPanel(tabId, { id: `${tabId}:oeis`, component: "oeis", title: "OEIS" })}
+        >
+          OEIS ▸
+        </button>
         <span className="spacer" />
         <label className="inline">
           per page
