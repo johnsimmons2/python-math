@@ -1,0 +1,108 @@
+import type { Item, Wire } from "./wire";
+
+export class ApiError extends Error {
+  constructor(message: string, public status: number, public body: any) {
+    super(message);
+  }
+}
+
+async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
+  const r = await fetch(url, {
+    method,
+    headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const text = await r.text();
+  let data: any = text;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    /* plain text */
+  }
+  if (!r.ok) {
+    const msg = (data && (data.error || (typeof data.detail === "string" ? data.detail : null))) || `${r.status} ${r.statusText}`;
+    throw new ApiError(msg, r.status, data);
+  }
+  return data as T;
+}
+
+export type CollectionSpec =
+  | { kind: "explicit"; ids: string[]; source?: string; cls?: string }
+  | { kind: "range"; start: string; stop: string; step: string; cls?: string }
+  | { kind: "sequence"; name: string; params: Record<string, any>; cls?: string };
+
+export type PropMeta = {
+  name: string;
+  cls: string;
+  label: string;
+  result_type: "int" | "bool" | "float" | "str" | "int_list" | "factorization" | "enum";
+  cost: string;
+  deps: string[];
+  group: string;
+  description: string;
+  scope: string;
+  kind: string;
+  hash: string;
+};
+
+export type SequenceMeta = {
+  name: string;
+  label: string;
+  cls: string;
+  description: string;
+  params: { name: string; label: string; type: string; default: any; description: string }[];
+};
+
+export type Meta = {
+  classes: Record<string, { name: string; label: string; description: string }>;
+  props: Record<string, PropMeta[]>;
+  sequences: SequenceMeta[];
+};
+
+export type JobInfo = {
+  id: string;
+  label: string;
+  task: string;
+  pool: string;
+  owner: string | null;
+  state: "queued" | "running" | "done" | "failed" | "cancelled";
+  done: number;
+  total: number;
+  message: string | null;
+  error: string | null;
+  error_kind: string | null;
+  created: number;
+  started: number | null;
+  finished: number | null;
+  worker: string | null;
+};
+
+export type Health = {
+  version: string;
+  cpu_count: number;
+  pools: Record<string, { workers: number; busy: number; ready: number; restarts: number; queued: number }>;
+  gpu: null | { available: boolean; name?: string; memory_gb?: number; error?: string };
+  cached_values: number;
+  primes_sieved_upto: number;
+};
+
+export const api = {
+  meta: () => req<Meta>("GET", "/api/meta"),
+  health: () => req<Health>("GET", "/api/health"),
+  parse: (text: string, force = false) => req<{ items: Item[] }>("POST", "/api/parse", { text, force }),
+  describe: (spec: CollectionSpec, owner?: string) =>
+    req<{ spec: CollectionSpec; title: string; length: number; hash: string }>("POST", "/api/collections/describe", { spec, owner }),
+  window: (spec: CollectionSpec, offset: number, limit: number, owner?: string) =>
+    req<{ length: number; offset: number; items: Item[] }>("POST", "/api/collections/window", { spec, offset, limit, owner }),
+  values: (body: { cls: string; ids: string[]; props?: string[] | null; pool?: string; owner?: string; retry?: boolean }) =>
+    req<{ values: Record<string, Record<string, Wire>>; pending: number }>("POST", "/api/values", body),
+  digits: (cls: string, id: string) => req<string>("GET", `/api/object/${cls}/${encodeURIComponent(id)}/digits`),
+  jobs: () => req<{ jobs: JobInfo[] }>("GET", "/api/jobs"),
+  cancelJob: (id: string) => req("POST", `/api/jobs/${id}/cancel`),
+  cancelOwner: (owner: string) => req("POST", `/api/jobs/cancel-owner/${encodeURIComponent(owner)}`),
+  debug: (kind: string, seconds?: number) => req("POST", `/api/debug/${kind}${seconds ? `?seconds=${seconds}` : ""}`),
+  settings: () => req<{ settings: Record<string, any>; restart_required: string[] }>("GET", "/api/settings"),
+  putSettings: (s: Record<string, any>) => req<{ settings: Record<string, any> }>("PUT", "/api/settings", s),
+  workspace: (id: string) => req<{ id: string; name: string; state: any }>("GET", `/api/workspace/${id}`),
+  putWorkspace: (id: string, state: any) => req("PUT", `/api/workspace/${id}`, { name: id, state }),
+};

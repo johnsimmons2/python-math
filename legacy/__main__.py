@@ -1,16 +1,16 @@
 from multiprocessing import Pool
 
 from termcolor import colored
-from newnitons.uni import Uniton, Primes, read_primes_from_file, write_primes_to_file
-from newnitons.uni.uni_math import PrimeCoordinate, segmented_sieve
-from newnitons.worker import worker_init
+from uni import Uniton, Primes, read_primes_from_file, write_primes_to_file
+from uni.uni_math import PrimeCoordinate, segmented_sieve
+from worker import worker_init
 import os
 import sys
 import time
 import pickle
-import newnitons.uni.uni_util as uu
+import uni.uni_util as uu
 from sympy.ntheory.generate import primerange
-
+import math
 
 def main():
     before = time.time()
@@ -37,6 +37,61 @@ def main():
     # 
     # ipython kernel install --user --name=newnitons
     # uu.dump_unitons_to_csv(unitons)
+
+
+from multiprocessing import Pool, cpu_count
+
+def simple_sieve(limit):
+    """Return list of primes <= limit using a basic sieve."""
+    sieve = [True] * (limit + 1)
+    sieve[0:2] = [False, False]
+    for p in range(2, int(math.isqrt(limit)) + 1):
+        if sieve[p]:
+            step = p
+            start = p * p
+            sieve[start:limit+1:step] = [False] * ((limit - start)//step + 1)
+    return [i for i, is_p in enumerate(sieve) if is_p]
+
+def segmented_sieve_chunk(args):
+    """Sieve the interval [low, high] using precomputed small primes."""
+    low, high, small_primes = args
+    size = high - low + 1
+    sieve = [True] * size
+    for p in small_primes:
+        # find the first multiple of p in [low, high]
+        start = ((low + p - 1) // p) * p
+        for multiple in range(max(start, p*p), high + 1, p):
+            sieve[multiple - low] = False
+    return [low + i for i, is_p in enumerate(sieve) if is_p and (low + i) >= 2]
+
+def parallel_primes(n, workers=None):
+    if workers is None:
+        workers = cpu_count()
+
+    # 1) small primes up to sqrt(n) (single process, cheap)
+    limit = int(math.isqrt(n)) + 1
+    small_primes = simple_sieve(limit)
+
+    # 2) split [limit+1 .. n] into chunks
+    chunk_size = (n - limit) // workers + 1
+    tasks = []
+    start = limit + 1
+    for _ in range(workers):
+        end = min(start + chunk_size - 1, n)
+        tasks.append((start, end, small_primes))
+        start = end + 1
+        if start > n:
+            break
+
+    # 3) run in parallel
+    with Pool(processes=workers) as pool:
+        parts = pool.map(segmented_sieve_chunk, tasks)
+
+    # 4) merge
+    primes = small_primes[:]
+    for part in parts:
+        primes.extend(part)
+    return primes
 
 def get_unitons(x):
     try:
@@ -69,16 +124,22 @@ if __name__ == "__main__":
         with open("primes.pkl", "rb") as f:
             newPRIMES = pickle.load(f)
     except FileNotFoundError:
-        primes_to_gen = 100_000_000
+        primes_to_gen = 5_000_000_000
         
         print(f"Generating primes up to {primes_to_gen}...")
         before = time.time()
-        newPRIMES = segmented_sieve(primes_to_gen)
+        # newPRIMES = segmented_sieve(primes_to_gen)
+
+        newPRIMES = parallel_primes(primes_to_gen)
+
+
         print(f"Generated {len(newPRIMES)} primes in {time.time() - before} seconds")
         with open("primes.pkl", "wb") as f:
             pickle.dump(newPRIMES, f)
-        
+        with open("primes.txt", "w") as f:
+            for x in newPRIMES:
+                f.write(f"{x}\n")
         # write_primes_to_file(newPRIMES)
     print(f"Initialized {len(newPRIMES)} primes")
     Primes.init_primes(newPRIMES)
-    main()
+    # main()

@@ -1,0 +1,423 @@
+"""API-process services: collections, property computation orchestration, WebSocket hub."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import threading
+from collections import OrderedDict
+from typing import Callable
+
+from numlab.core.numbers import int_id, int_key, is_hash_id, to_wire
+from numlab.core.registry import REGISTRY, error_value
+from numlab.engine.supervisor import Job, JobError, Supervisor
+from numlab.settings import Settings
+from numlab.store.primes import PrimeStore
+from numlab.store.sqlite_store import Store
+
+
+class UserError(ValueError):
+    """Bad request from the client (shown to the user verbatim)."""
+
+
+# ============================================================================ WebSocket hub
+class Hub:
+    def __init__(self):
+        self.loop: asyncio.AbstractEventLoop | None = None
+        self.queues: set[asyncio.Queue] = set()
+
+    def attach(self, loop):
+        self.loop = loop
+
+    def broadcast(self, msg: dict):
+        """Thread-safe."""
+        if self.loop is None or not self.queues:
+            return
+        self.loop.call_soon_threadsafe(self._put, msg)
+
+    def _put(self, msg):
+        for q in list(self.queues):
+            if q.qsize() < 20_000 or msg.get("type") != "job":
+                q.put_nowait(msg)
+
+
+# ============================================================================ object ids
+class Objects:
+    def __init__(self, store: Store):
+        self.store = store
+
+    def wire_item(self, cls: str, n: int) -> dict:
+        oid = int_id(n)
+        if is_hash_id(oid):
+            self.store.put_big(oid, cls, n)
+        return {"id": oid, "v": to_wire(n)}
+
+    def resolve(self, cls: str, oid: str) -> int:
+        if is_hash_id(oid):
+            n = self.store.get_big(oid)
+            if n is None:
+                raise UserError(f"unknown object id {oid}")
+            return n
+        try:
+            return int(oid)
+        except ValueError:
+            raise UserError(f"invalid integer id {oid[:40]!r}") from None
+
+
+# ============================================================================ compute
+class ComputeService:
+    def __init__(self, sup: Supervisor, store: Store, settings: Settings, hub: Hub):
+        self.sup = sup
+        self.store = store
+        self.settings = settings
+        self.hub = hub
+        self.lock = threading.Lock()
+        self.inflight: dict[tuple[str, str], str] = {}  # (prop_hash, obj_id) -> job id
+        self.transient: dict[tuple[str, str], dict] = {}  # timeouts/crashes, not persisted
+
+    def request(
+        self,
+        cls: str,
+        objs: list[tuple[str, int]],
+        names: list[str] | None,
+        *,
+        pool: str = "interactive",
+        owner: str | None = None,
+        retry: bool = False,
+        priority: int = 10,
+    ) -> tuple[dict, int]:
+        if cls not in REGISTRY.props:
+            raise UserError(f"unknown class {cls}")
+        defs = [REGISTRY.prop(cls, n) for n in (names or list(REGISTRY.props[cls]))]
+        hashes = [d.hash for d in defs]
+        keys = {oid: int_key(x) for oid, x in objs}
+        found = self.store.get_values(hashes, list(keys.values()))
+
+        values: dict[str, dict] = {}
+        todo: list[tuple[str, int, list[str]]] = []
+        pending = 0
+        with self.lock:
+            for oid, x in objs:
+                k = keys[oid]
+                row: dict = {}
+                missing: list[str] = []
+                for d in defs:
+                    v = found.get((d.hash, k), _MISSING)
+                    if v is not _MISSING:
+                        row[d.name] = to_wire(v)
+                        continue
+                    tk = (d.hash, oid)
+                    if retry:
+                        self.transient.pop(tk, None)
+                    if tk in self.transient:
+                        row[d.name] = self.transient[tk]
+                    elif tk in self.inflight:
+                        pending += 1
+                    else:
+                        missing.append(d.name)
+                values[oid] = row
+                if missing:
+                    todo.append((oid, x, missing))
+                    pending += len(missing)
+            chunk = self.settings.interactive_chunk if pool == "interactive" else self.settings.batch_chunk
+            for i in range(0, len(todo), chunk):
+                self._submit(cls, todo[i : i + chunk], pool, owner, priority, attempt=0)
+        return values, pending
+
+    def _submit(self, cls, part, pool, owner, priority, attempt: int):
+        names = sorted({n for _, _, ms in part for n in ms})
+        items = [(oid, x) for oid, x, _ in part]
+        requested = {oid: ms for oid, _, ms in part}
+        emitted: set[tuple[str, str]] = set()  # (obj_id, prop) pairs already delivered
+        label = f"{cls}: {len(names)} propert{'y' if len(names) == 1 else 'ies'} × {len(items)} object{'s' * (len(items) != 1)}"
+        if len(items) == 1:
+            label = f"{cls} {_short(items[0][0])}: {', '.join(names[:3])}{'…' if len(names) > 3 else ''}"
+
+        def on_emit(job: Job, batch):
+            rows, out = [], []
+            for oid, vals in batch:
+                emitted.update((oid, n) for n in vals)
+                k = keymap[oid]
+                props_wire = {}
+                for name, v in vals.items():
+                    d = REGISTRY.props[cls].get(name)
+                    if d is None:
+                        continue
+                    rows.append((d.hash, k, v))
+                    props_wire[name] = to_wire(v)
+                out.append({"id": oid, "props": props_wire})
+            self.store.put_values(rows)
+            with self.lock:
+                for oid, vals in batch:
+                    for name in vals:
+                        d = REGISTRY.props[cls].get(name)
+                        if d:
+                            self.inflight.pop((d.hash, oid), None)
+            self.hub.broadcast({"type": "values", "cls": cls, "items": out})
+
+        keymap = {oid: int_key(x) for oid, x in items}
+        job = self.sup.submit(
+            "compute_props",
+            {"cls": cls, "items": [(oid, x, requested[oid]) for oid, x in items]},
+            pool=pool,
+            priority=priority,
+            owner=owner,
+            label=label,
+            on_emit=on_emit,
+        )
+        for oid, ms in requested.items():
+            for n in ms:
+                self.inflight[(REGISTRY.props[cls][n].hash, oid)] = job.id
+
+        def on_done(fut):
+            exc = fut.exception()
+            if exc is None:
+                return
+            err = exc if isinstance(exc, JobError) else JobError(str(exc))
+            remaining = []
+            for oid, x in items:
+                ms = [n for n in requested[oid] if (oid, n) not in emitted]
+                if ms:
+                    remaining.append((oid, x, ms))
+            with self.lock:
+                for oid, _, ms in remaining:
+                    for n in ms:
+                        self.inflight.pop((REGISTRY.props[cls][n].hash, oid), None)
+                if err.kind == "cancelled" or not remaining:
+                    return
+                # Blame: the object being computed (progress) and the innermost property being
+                # computed (marker). Everything that depends on that property fails with it;
+                # everything else is retried in a new job.
+                idx = int(err.progress)
+                rem_ids = {r[0] for r in remaining}
+                culprit = items[idx][0] if 0 <= idx < len(items) and items[idx][0] in rem_ids else remaining[0][0]
+                names_all = REGISTRY.prop_names(cls)
+                m = int(err.marker)
+                bad = REGISTRY.dependents(cls, names_all[m]) if 0 <= m < len(names_all) else set(names_all)
+                ev = error_value(_job_error_text(err) + (f" (while computing {names_all[m]})" if 0 <= m < len(names_all) else ""), err.kind)
+                cul_row = {}
+                for n in bad:
+                    self.transient[(REGISTRY.props[cls][n].hash, culprit)] = ev
+                    cul_row[n] = ev
+                rest = []
+                for oid, x, ms in remaining:
+                    if oid == culprit:
+                        ms = [n for n in ms if n not in bad]
+                    if ms:
+                        rest.append((oid, x, ms))
+                if rest and attempt < MAX_RETRIES:
+                    self._submit(cls, rest, pool, owner, priority, attempt + 1)
+                elif rest:
+                    # give up: report the failure on everything still missing
+                    lost = error_value(f"gave up after {MAX_RETRIES} retries: {_job_error_text(err)}", err.kind)
+                    extra = []
+                    for oid, _, ms in rest:
+                        row = {}
+                        for n in ms:
+                            self.transient[(REGISTRY.props[cls][n].hash, oid)] = lost
+                            row[n] = lost
+                        extra.append({"id": oid, "props": row})
+                    self.hub.broadcast({"type": "values", "cls": cls, "items": extra})
+            self.hub.broadcast({"type": "values", "cls": cls, "items": [{"id": culprit, "props": cul_row}]})
+
+        job.future.add_done_callback(on_done)
+
+
+def _short(oid: str) -> str:
+    return oid if len(oid) <= 16 else oid[:8] + "…" + oid[-4:]
+
+
+def _job_error_text(err: JobError) -> str:
+    if err.kind == "timeout":
+        return f"timed out: {err}"
+    return str(err)
+
+
+_MISSING = object()
+MAX_RETRIES = 5
+
+
+# ============================================================================ collections
+class CollectionService:
+    def __init__(self, sup: Supervisor, store: Store, primes: PrimeStore, objects: Objects, settings: Settings):
+        self.sup = sup
+        self.store = store
+        self.primes = primes
+        self.objects = objects
+        self.settings = settings
+        self._window_cache: OrderedDict = OrderedDict()
+        self._block_jobs: dict[int, Job] = {}
+        self._gen_jobs: dict[str, Job] = {}
+
+    @staticmethod
+    def spec_hash(spec: dict) -> str:
+        return hashlib.sha1(json.dumps(spec, sort_keys=True).encode()).hexdigest()[:20]
+
+    # -------------------------------------------------------------- normalization
+    def normalize(self, spec: dict) -> dict:
+        kind = spec.get("kind")
+        if kind == "explicit":
+            ids = spec.get("ids") or []
+            if not ids:
+                raise UserError("the list is empty")
+            return {"kind": "explicit", "cls": "integer", "ids": [str(i) for i in ids], "source": spec.get("source", "")}
+        if kind == "range":
+            try:
+                start, stop = int(spec["start"]), int(spec["stop"])
+                step = int(spec.get("step") or 1)
+            except (KeyError, ValueError, TypeError):
+                raise UserError("range needs integer start, stop and step") from None
+            if step == 0:
+                raise UserError("step cannot be 0")
+            return {"kind": "range", "cls": "integer", "start": str(start), "stop": str(stop), "step": str(step)}
+        if kind == "sequence":
+            name = spec.get("name")
+            seq = REGISTRY.sequences.get(name)
+            if seq is None:
+                raise UserError(f"unknown sequence {name!r}")
+            params = {}
+            for p in seq.params:
+                v = (spec.get("params") or {}).get(p.name, p.default)
+                if v in ("", None):
+                    v = None
+                elif p.type == "int":
+                    try:
+                        v = int(v)
+                    except (TypeError, ValueError):
+                        raise UserError(f"{p.label} must be an integer") from None
+                params[p.name] = v
+            if seq.special == "primes":
+                if params.get("count"):
+                    params["upto"] = None
+                elif not params.get("upto"):
+                    raise UserError("give an upper bound or a count")
+                if (params.get("upto") or 0) > 10**12 or (params.get("count") or 0) > 4 * 10**10:
+                    raise UserError("prime store is limited to 10^12 for now")
+            elif seq.length is not None:
+                c = params.get("count") or 0
+                if c < 1:
+                    raise UserError("count must be at least 1")
+            return {"kind": "sequence", "cls": seq.cls, "name": name, "params": params}
+        raise UserError(f"unknown collection kind {kind!r}")
+
+    def title(self, spec: dict) -> str:
+        k = spec["kind"]
+        if k == "explicit":
+            src = spec.get("source") or ", ".join(spec["ids"][:4])
+            return src if len(src) <= 32 else src[:30] + "…"
+        if k == "range":
+            step = "" if spec["step"] == "1" else f" step {spec['step']}"
+            return f"{_short(spec['start'])}..{_short(spec['stop'])}{step}"
+        seq = REGISTRY.sequences[spec["name"]]
+        p = spec["params"]
+        if seq.special == "primes":
+            return f"Primes ≤ {p['upto']:,}" if p.get("upto") else f"First {p['count']:,} primes"
+        if seq.generate:
+            return f"{seq.label} ({', '.join(f'{v}' for v in p.values() if v is not None)})"
+        return f"{seq.label} ×{p['count']:,}"
+
+    # -------------------------------------------------------------- jobs
+    async def _ensure_prime_blocks(self, blocks: list[int], owner):
+        jobs = []
+        for k in blocks:
+            j = self._block_jobs.get(k)
+            if j is None or j.state in ("failed", "cancelled"):
+                j = self.sup.submit(
+                    "sieve_block",
+                    {"k": k},
+                    pool="batch",
+                    priority=5,
+                    owner=owner,
+                    label=f"sieve primes in [{k}·10⁸, {k + 1}·10⁸)",
+                )
+                j.future.add_done_callback(lambda f, k=k: f.exception() is None and self.primes.add_block(k, f.result()))
+                self._block_jobs[k] = j
+            jobs.append(j)
+        for j in jobs:
+            await asyncio.wrap_future(j.future)
+        # done callbacks run in the slot thread; make sure meta is updated before reading
+        for k, j in zip(blocks, jobs):
+            if k not in self.primes.counts:
+                self.primes.add_block(k, j.future.result())
+
+    async def _generated(self, spec: dict, owner) -> list[int]:
+        h = self.spec_hash(spec)
+        data = await asyncio.to_thread(self.store.get_seq, h)
+        if data is not None:
+            return data
+        j = self._gen_jobs.get(h)
+        if j is None or j.state in ("failed", "cancelled"):
+            j = self.sup.submit(
+                "sequence_generate",
+                {"name": spec["name"], "params": spec["params"]},
+                pool="batch",
+                owner=owner,
+                label=f"generate {self.title(spec)}",
+            )
+            self._gen_jobs[h] = j
+        data = await asyncio.wrap_future(j.future)
+        await asyncio.to_thread(self.store.put_seq, h, data)
+        return data
+
+    # -------------------------------------------------------------- public
+    async def length(self, spec: dict, owner=None) -> int:
+        k = spec["kind"]
+        if k == "explicit":
+            return len(spec["ids"])
+        if k == "range":
+            a, b, s = int(spec["start"]), int(spec["stop"]), int(spec["step"])
+            return max(0, (b - a) // s + 1)
+        seq = REGISTRY.sequences[spec["name"]]
+        p = spec["params"]
+        if seq.special == "primes":
+            if p.get("count"):
+                return p["count"]
+            await self._ensure_prime_blocks(self.primes.missing_blocks_for_value(p["upto"]), owner)
+            return await asyncio.to_thread(self.primes.pi, p["upto"])
+        if seq.generate:
+            return len(await self._generated(spec, owner))
+        return seq.length(p)
+
+    async def window(self, spec: dict, offset: int, limit: int, owner=None) -> list[int]:
+        k = spec["kind"]
+        if k == "explicit":
+            ids = spec["ids"][offset : offset + limit]
+            return [self.objects.resolve("integer", i) for i in ids]
+        if k == "range":
+            a, s = int(spec["start"]), int(spec["step"])
+            return [a + s * i for i in range(offset, offset + limit)]
+        seq = REGISTRY.sequences[spec["name"]]
+        p = spec["params"]
+        if seq.special == "primes":
+            if p.get("count"):
+                await self._ensure_prime_blocks(self.primes.missing_blocks_for_count(offset + limit), owner)
+            else:
+                await self._ensure_prime_blocks(self.primes.missing_blocks_for_value(p["upto"]), owner)
+            return await asyncio.to_thread(self.primes.window, offset, limit)
+        if seq.generate:
+            data = await self._generated(spec, owner)
+            return data[offset : offset + limit]
+        ck = (self.spec_hash(spec), offset, limit)
+        if ck in self._window_cache:
+            self._window_cache.move_to_end(ck)
+            return self._window_cache[ck]
+        j = self.sup.submit(
+            "sequence_window",
+            {"name": spec["name"], "params": p, "offset": offset, "limit": limit},
+            pool="interactive",
+            owner=owner,
+            label=f"{seq.label} terms {offset:,}–{offset + limit - 1:,}",
+        )
+        vals = await asyncio.wrap_future(j.future)
+        self._window_cache[ck] = vals
+        while len(self._window_cache) > 256:
+            self._window_cache.popitem(last=False)
+        return vals
+
+
+def job_listener(hub: Hub) -> Callable[[Job], None]:
+    def fn(job: Job):
+        hub.broadcast({"type": "job", "job": job.info()})
+
+    return fn

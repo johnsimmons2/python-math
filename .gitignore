@@ -1,2 +1,9 @@
-__pycache__
+__pycache__/
 *.ipynb
+*.pkl
+.venv/
+*.egg-info/
+node_modules/
+frontend/dist/
+data/
+.pytest_cache/

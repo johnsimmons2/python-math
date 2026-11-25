@@ -1,0 +1,268 @@
+"""FastAPI application. Run: ``python -m numlab`` (see __main__.py)."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+from contextlib import asynccontextmanager
+
+import gmpy2
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import JSONResponse, PlainTextResponse
+from pydantic import BaseModel
+
+from numlab import __version__
+from numlab.api.services import CollectionService, ComputeService, Hub, Objects, UserError, job_listener
+from numlab.core.expr import ExprError, SizeError
+from numlab.core.numbers import to_wire
+from numlab.core.registry import REGISTRY
+from numlab.engine.supervisor import JobError, Supervisor
+from numlab.modules import load_all
+from numlab.settings import DEFAULT_DATA_DIR, Settings
+from numlab.store.primes import PrimeStore
+from numlab.store.sqlite_store import Store
+
+
+class State:
+    settings: Settings
+    store: Store
+    primes: PrimeStore
+    sup: Supervisor
+    hub: Hub
+    objects: Objects
+    compute: ComputeService
+    collections: CollectionService
+    gpu: dict | None = None
+
+
+S = State()
+
+
+class ParseIn(BaseModel):
+    text: str
+    force: bool = False
+
+
+class SpecIn(BaseModel):
+    spec: dict
+    owner: str | None = None
+
+class WindowIn(SpecIn):
+    offset: int = 0
+    limit: int = 500
+
+
+class ValuesIn(BaseModel):
+    cls: str = "integer"
+    ids: list[str]
+    props: list[str] | None = None
+    pool: str = "interactive"
+    owner: str | None = None
+    retry: bool = False
+
+
+
+
+def create_app(data_dir=None, settings_override: dict | None = None) -> FastAPI:
+    data_dir = data_dir or DEFAULT_DATA_DIR
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        load_all()
+        S.settings = Settings()
+        S.store = Store(data_dir / "numlab.db")
+        S.settings.update(S.store.get_settings())
+        if settings_override:
+            S.settings.update(settings_override)
+        S.primes = PrimeStore(data_dir)
+        S.hub = Hub()
+        S.hub.attach(asyncio.get_running_loop())
+        S.sup = Supervisor(S.settings, data_dir)
+        S.sup.listeners.append(job_listener(S.hub))
+        S.sup.start()
+        S.objects = Objects(S.store)
+        S.compute = ComputeService(S.sup, S.store, S.settings, S.hub)
+        S.collections = CollectionService(S.sup, S.store, S.primes, S.objects, S.settings)
+        S.store.register_props([p.meta() for ps in REGISTRY.props.values() for p in ps.values()])
+
+        async def probe_gpu():
+            try:
+                job = S.sup.submit("gpu_info", pool="batch", label="detect GPU", inactivity_timeout=120)
+                S.gpu = await asyncio.wrap_future(job.future)
+            except Exception as e:
+                S.gpu = {"available": False, "error": str(e)}
+
+        gpu_task = asyncio.create_task(probe_gpu())
+        yield
+        gpu_task.cancel()
+        S.sup.stop()
+        S.store.close()
+
+    app = FastAPI(title="numlab", version=__version__, lifespan=lifespan)
+
+    @app.exception_handler(UserError)
+    @app.exception_handler(ExprError)
+    async def _user_error(request: Request, exc: Exception):
+        return JSONResponse({"error": str(exc), "size": isinstance(exc, SizeError)}, status_code=422)
+
+    @app.exception_handler(JobError)
+    async def _job_error(request: Request, exc: JobError):
+        return JSONResponse({"error": str(exc), "kind": exc.kind}, status_code=504 if exc.kind == "timeout" else 500)
+
+    # ------------------------------------------------------------------ meta
+    @app.get("/api/health")
+    def health():
+        return {
+            "version": __version__,
+            "cpu_count": os.cpu_count(),
+            "pools": S.sup.status(),
+            "gpu": S.gpu,
+            "cached_values": S.store.count_values(),
+            "primes_sieved_upto": S.primes.sieved_upto(),
+        }
+
+    @app.get("/api/meta")
+    def meta():
+        return {
+            "classes": {k: c.__dict__ for k, c in REGISTRY.classes.items()},
+            "props": {cls: [p.meta() for p in ps.values()] for cls, ps in REGISTRY.props.items()},
+            "sequences": [s.meta() for s in REGISTRY.sequences.values()],
+        }
+
+    # ------------------------------------------------------------------ input parsing
+    @app.post("/api/parse")
+    async def parse(body: ParseIn):
+        job = S.sup.submit(
+            "parse_values",
+            {"text": body.text, "max_bits": S.settings.max_input_bits, "force": body.force},
+            label="parse input",
+        )
+        try:
+            vals = await asyncio.wrap_future(job.future)
+        except JobError as e:
+            if e.kind == "error" and ("SizeError" in str(e) or "ExprError" in str(e)):
+                msg = str(e).split(": ", 1)[1]
+                return JSONResponse({"error": msg, "size": "SizeError" in str(e)}, status_code=422)
+            raise
+        items = await asyncio.to_thread(lambda: [S.objects.wire_item("integer", n) for n in vals])
+        return {"items": items}
+
+    # ------------------------------------------------------------------ collections
+    @app.post("/api/collections/describe")
+    async def describe(body: SpecIn):
+        spec = S.collections.normalize(body.spec)
+        length = await S.collections.length(spec, body.owner)
+        return {"spec": spec, "title": S.collections.title(spec), "length": length, "hash": S.collections.spec_hash(spec)}
+
+    @app.post("/api/collections/window")
+    async def window(body: WindowIn):
+        spec = S.collections.normalize(body.spec)
+        length = await S.collections.length(spec, body.owner)
+        offset = max(0, min(body.offset, length))
+        limit = max(0, min(body.limit, 20_000, length - offset))
+        vals = await S.collections.window(spec, offset, limit, body.owner)
+        items = await asyncio.to_thread(lambda: [S.objects.wire_item(spec["cls"], n) for n in vals])
+        return {"length": length, "offset": offset, "items": items}
+
+    # ------------------------------------------------------------------ objects & values
+    @app.post("/api/values")
+    def values(body: ValuesIn):
+        if body.pool not in ("interactive", "batch"):
+            raise UserError("pool must be interactive or batch")
+        objs = [(i, S.objects.resolve(body.cls, i)) for i in body.ids[:20_000]]
+        vals, pending = S.compute.request(
+            body.cls, objs, body.props, pool=body.pool, owner=body.owner, retry=body.retry,
+            priority=10 if body.pool == "interactive" else 20,
+        )
+        return {"values": vals, "pending": pending}
+
+    @app.get("/api/object/{cls}/{oid}")
+    def get_object(cls: str, oid: str):
+        n = S.objects.resolve(cls, oid)
+        return {"id": oid, "v": to_wire(n)}
+
+    @app.get("/api/object/{cls}/{oid}/digits", response_class=PlainTextResponse)
+    def get_digits(cls: str, oid: str):
+        return gmpy2.digits(S.objects.resolve(cls, oid))
+
+    # ------------------------------------------------------------------ jobs
+    @app.get("/api/jobs")
+    def jobs(active: bool = False):
+        return {"jobs": S.sup.list_jobs(active), "pools": S.sup.status()}
+
+    @app.post("/api/jobs/{job_id}/cancel")
+    def cancel(job_id: str):
+        return {"cancelled": S.sup.cancel(job_id)}
+
+    @app.post("/api/jobs/cancel-owner/{owner}")
+    def cancel_owner(owner: str):
+        return {"cancelled": S.sup.cancel_owner(owner)}
+
+    @app.post("/api/debug/{kind}")
+    def debug(kind: str, seconds: float = 3600):
+        tasks = {"hang": ("debug_hang", {"seconds": seconds}), "busy": ("debug_busy", {"seconds": seconds}),
+                 "recursion": ("debug_recursion", {})}
+        if kind not in tasks:
+            raise HTTPException(404)
+        task, args = tasks[kind]
+        job = S.sup.submit(task, args, pool="batch", label=f"debug: {kind}")
+        return {"job": job.info()}
+
+    # ------------------------------------------------------------------ settings & workspaces
+    @app.get("/api/settings")
+    def get_settings():
+        return {"settings": S.settings.to_dict(), "restart_required": list(Settings.RESTART_REQUIRED)}
+
+    @app.put("/api/settings")
+    def put_settings(data: dict):
+        S.settings.update(data)
+        S.store.put_settings({k: v for k, v in S.settings.to_dict().items() if k in data})
+        return get_settings()
+
+    @app.get("/api/workspace/{ws_id}")
+    def get_workspace(ws_id: str):
+        return S.store.get_workspace(ws_id) or {"id": ws_id, "name": ws_id, "state": None}
+
+    @app.put("/api/workspace/{ws_id}")
+    def put_workspace(ws_id: str, data: dict):
+        S.store.put_workspace(ws_id, data.get("name", ws_id), data.get("state") or {})
+        return {"ok": True}
+
+    # ------------------------------------------------------------------ websocket
+    @app.websocket("/ws")
+    async def ws(sock: WebSocket):
+        await sock.accept()
+        q: asyncio.Queue = asyncio.Queue()
+        S.hub.queues.add(q)
+        try:
+            await sock.send_json({"type": "hello", "jobs": S.sup.list_jobs(active_only=True)})
+
+            async def reader():
+                while True:
+                    await sock.receive_text()  # keepalive / ignore
+
+            rt = asyncio.create_task(reader())
+            try:
+                while True:
+                    msg = await q.get()
+                    batch = [msg]
+                    while not q.empty() and len(batch) < 200:
+                        batch.append(q.get_nowait())
+                    await sock.send_json({"type": "batch", "messages": _coalesce(batch)})
+            finally:
+                rt.cancel()
+        except (WebSocketDisconnect, RuntimeError):
+            pass
+        finally:
+            S.hub.queues.discard(q)
+
+    return app
+
+
+def _coalesce(batch: list[dict]) -> list[dict]:
+    """Keep only the latest update per job; keep all value messages."""
+    latest: dict[str, int] = {}
+    for i, m in enumerate(batch):
+        if m.get("type") == "job":
+            latest[m["job"]["id"]] = i
+    return [m for i, m in enumerate(batch) if m.get("type") != "job" or latest[m["job"]["id"]] == i]

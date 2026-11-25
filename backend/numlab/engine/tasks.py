@@ -1,0 +1,151 @@
+"""Task functions executed inside worker processes. Signature: ``fn(ctx, **args)``."""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+_data_dir: Path | None = None
+
+
+def init_worker(data_dir: str):
+    global _data_dir
+    _data_dir = Path(data_dir)
+    from numlab.modules import load_all
+
+    load_all()
+
+
+def compute_props(ctx, cls: str, items: list):
+    """items: [(obj_id, value, [prop names])]. Emits (obj_id, {prop_name: value}) after every
+    property (deps included), cheapest properties first, so fast values stream in before slow
+    ones. Buffered values are flushed before any slow property starts, so a worker killed
+    mid-computation loses nothing it had already finished.
+
+    Progress 'done' = index of the object being computed and the job 'marker' = index of the
+    innermost property being computed; the API uses both to blame a timeout precisely.
+    """
+    from numlab.core.registry import COSTS, REGISTRY, Resolver
+
+    index = {name: i for i, name in enumerate(REGISTRY.prop_names(cls))}
+    cost = {name: COSTS.index(p.cost) for name, p in REGISTRY.props[cls].items()}
+    slow = COSTS.index("moderate")
+
+    def mark(name, token=None):
+        if name is None:
+            ctx.mark(token)
+            return None
+        prev = ctx.marker
+        ctx.mark(index[name])
+        return prev
+
+    n = len(items)
+    for i, (obj_id, x, props) in enumerate(items):
+        ctx.tick(i, n)
+        r = Resolver(REGISTRY, cls, x, mark=mark)
+        for name in sorted(props, key=cost.__getitem__):
+            if cost[name] >= slow:
+                ctx.flush()
+            before = set(r.values)
+            r.get(name)
+            new = {k: v for k, v in r.values.items() if k not in before}
+            if new:
+                ctx.emit((obj_id, new))
+            ctx.tick()
+        ctx.flush()
+    ctx.tick(n, n)
+    return n
+
+
+def sequence_window(ctx, name: str, params: dict, offset: int, limit: int):
+    from numlab.core.registry import REGISTRY
+
+    seq = REGISTRY.sequences[name]
+    out = []
+    for i in range(offset, offset + limit):
+        ctx.tick(i - offset, limit)
+        out.append(seq.term(i, params))
+    return out
+
+
+def sequence_generate(ctx, name: str, params: dict):
+    from numlab.core.registry import REGISTRY
+
+    return REGISTRY.sequences[name].generate(params, ctx)
+
+
+def sieve_block(ctx, k: int):
+    from numlab.store.primes import write_block
+
+    return write_block(_data_dir, k, tick=lambda done, total: ctx.tick(done, total))
+
+
+def parse_values(ctx, text: str, max_bits: int, force: bool = False):
+    from numlab.core.expr import parse_values as pv
+
+    ctx.tick()
+    return pv(text, max_bits=max_bits, force=force)
+
+
+def gpu_info(ctx):
+    try:
+        import warnings
+
+        warnings.filterwarnings("ignore")
+        import cupy as cp
+
+        props = cp.cuda.runtime.getDeviceProperties(0)
+        free, total = cp.cuda.runtime.memGetInfo()
+        # smoke test: compile and run a kernel
+        s = int((cp.arange(1_000_000, dtype=cp.int64) % 7).sum())
+        name = props["name"]
+        return {
+            "available": True,
+            "name": name.decode() if isinstance(name, bytes) else name,
+            "memory_gb": round(total / 2**30, 1),
+            "compute_capability": f"{props['major']}.{props['minor']}",
+            "smoke_test": s == 2999997,
+        }
+    except Exception as e:
+        return {"available": False, "error": f"{type(e).__name__}: {e}"[:300]}
+
+
+def debug_hang(ctx, seconds: float = 3600):
+    """Busy loop that never reports progress: the watchdog should kill it."""
+    end = time.monotonic() + seconds
+    x = 0
+    while time.monotonic() < end:
+        x += 1
+    return x
+
+
+def debug_busy(ctx, seconds: float = 10):
+    """Long job that keeps reporting progress: must NOT be killed."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        time.sleep(0.05)
+        ctx.tick(seconds - (end - time.monotonic()), seconds)
+    return "ok"
+
+
+def debug_recursion(ctx, depth: int = 10**6):
+    def f(n):
+        return 0 if n == 0 else 1 + f(n - 1)
+
+    return f(depth)
+
+
+TASKS = {
+    f.__name__: f
+    for f in (
+        compute_props,
+        sequence_window,
+        sequence_generate,
+        sieve_block,
+        parse_values,
+        gpu_info,
+        debug_hang,
+        debug_busy,
+        debug_recursion,
+    )
+}

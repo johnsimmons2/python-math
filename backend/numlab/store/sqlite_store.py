@@ -1,0 +1,224 @@
+"""SQLite (WAL) store: property value cache, big-object ids, workspaces and settings.
+
+Layout is property-columnar: ``prop_values`` is clustered by (prop_hash, obj_key), so reading
+one property for a window of objects is a single B-tree range/point-lookup batch. Objects are
+still presented to clients as documents (all properties of one object merged).
+
+All writes go through one writer thread that batches rows into transactions. Reads use
+per-thread connections. A bounded in-memory map holds recently written values so readers
+never miss values that are queued but not yet committed.
+"""
+
+from __future__ import annotations
+
+import json
+import queue
+import sqlite3
+import threading
+import time
+from collections import OrderedDict
+from pathlib import Path
+
+from numlab.core.numbers import int_key, key_int, pack, unpack
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS prop_defs (
+    hash TEXT PRIMARY KEY,
+    cls TEXT NOT NULL,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    meta TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS prop_values (
+    prop_hash TEXT NOT NULL,
+    obj_key BLOB NOT NULL,
+    value BLOB NOT NULL,
+    PRIMARY KEY (prop_hash, obj_key)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS big_objects (
+    id TEXT PRIMARY KEY,
+    cls TEXT NOT NULL,
+    obj_key BLOB NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS seq_cache (
+    spec_hash TEXT PRIMARY KEY,
+    data BLOB NOT NULL,
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS workspaces (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    state TEXT NOT NULL,
+    updated_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+"""
+
+_STOP = object()
+
+
+class Store:
+    def __init__(self, path: Path, recent_capacity: int = 500_000):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._local = threading.local()
+        self._q: queue.Queue = queue.Queue()
+        self._recent: OrderedDict = OrderedDict()
+        self._recent_cap = recent_capacity
+        self._recent_lock = threading.Lock()
+        with self._connect() as c:
+            c.executescript(SCHEMA)
+        self._writer = threading.Thread(target=self._write_loop, name="store-writer", daemon=True)
+        self._writer.start()
+
+    # ------------------------------------------------------------------ connections
+    def _connect(self) -> sqlite3.Connection:
+        c = sqlite3.connect(self.path, timeout=30, check_same_thread=False)
+        c.execute("PRAGMA journal_mode=WAL")
+        c.execute("PRAGMA synchronous=NORMAL")
+        c.execute("PRAGMA cache_size=-65536")  # 64 MB page cache
+        c.execute("PRAGMA mmap_size=1073741824")
+        return c
+
+    def _conn(self) -> sqlite3.Connection:
+        c = getattr(self._local, "conn", None)
+        if c is None:
+            c = self._connect()
+            self._local.conn = c
+        return c
+
+    # ------------------------------------------------------------------ writer
+    def _write_loop(self):
+        conn = self._connect()
+        while True:
+            item = self._q.get()
+            if item is _STOP:
+                break
+            batch = [item]
+            deadline = time.monotonic() + 0.05
+            while len(batch) < 5000:
+                try:
+                    nxt = self._q.get(timeout=max(0.0, deadline - time.monotonic()))
+                except queue.Empty:
+                    break
+                if nxt is _STOP:
+                    self._q.put(_STOP)
+                    break
+                batch.append(nxt)
+            try:
+                with conn:
+                    for sql, rows, done in batch:
+                        if rows:
+                            conn.executemany(sql, rows)
+            except Exception as e:  # keep the writer alive
+                print(f"[numlab] store write failed: {e!r}")
+            for _, _, done in batch:
+                if done is not None:
+                    done.set()
+        conn.close()
+
+    def _write(self, sql: str, rows: list, wait: bool = False):
+        ev = threading.Event() if wait else None
+        self._q.put((sql, rows, ev))
+        if ev:
+            ev.wait()
+
+    def flush(self):
+        self._write("SELECT 1 WHERE 0", [], wait=True)
+
+    def close(self):
+        self.flush()
+        self._q.put(_STOP)
+        self._writer.join(5)
+
+    # ------------------------------------------------------------------ property values
+    def put_values(self, rows: list[tuple[str, bytes, object]]):
+        """rows: (prop_hash, obj_key, python_value)"""
+        if not rows:
+            return
+        with self._recent_lock:
+            for h, k, v in rows:
+                self._recent[(h, k)] = v
+                self._recent.move_to_end((h, k))
+            while len(self._recent) > self._recent_cap:
+                self._recent.popitem(last=False)
+        self._write(
+            "INSERT OR REPLACE INTO prop_values(prop_hash, obj_key, value) VALUES (?,?,?)",
+            [(h, k, pack(v)) for h, k, v in rows],
+        )
+
+    def get_values(self, prop_hashes: list[str], keys: list[bytes]) -> dict[tuple[str, bytes], object]:
+        out: dict[tuple[str, bytes], object] = {}
+        missing: dict[str, list[bytes]] = {}
+        with self._recent_lock:
+            for h in prop_hashes:
+                for k in keys:
+                    v = self._recent.get((h, k), _STOP)
+                    if v is _STOP:
+                        missing.setdefault(h, []).append(k)
+                    else:
+                        out[(h, k)] = v
+        c = self._conn()
+        for h, ks in missing.items():
+            for i in range(0, len(ks), 500):
+                chunk = ks[i : i + 500]
+                q = f"SELECT obj_key, value FROM prop_values WHERE prop_hash=? AND obj_key IN ({','.join('?' * len(chunk))})"
+                for k, v in c.execute(q, [h, *chunk]):
+                    out[(h, bytes(k))] = unpack(v)
+        return out
+
+    def count_values(self) -> int:
+        return self._conn().execute("SELECT COUNT(*) FROM prop_values").fetchone()[0]
+
+    # ------------------------------------------------------------------ prop defs
+    def register_props(self, metas: list[dict]):
+        now = time.time()
+        self._write(
+            "INSERT OR IGNORE INTO prop_defs(hash, cls, name, kind, scope, meta, created_at) VALUES (?,?,?,?,?,?,?)",
+            [(m["hash"], m["cls"], m["name"], m["kind"], m["scope"], json.dumps(m), now) for m in metas],
+        )
+
+    # ------------------------------------------------------------------ big objects
+    def put_big(self, obj_id: str, cls: str, n: int):
+        self._write("INSERT OR IGNORE INTO big_objects(id, cls, obj_key) VALUES (?,?,?)", [(obj_id, cls, int_key(n))], wait=True)
+
+    def get_big(self, obj_id: str) -> int | None:
+        r = self._conn().execute("SELECT obj_key FROM big_objects WHERE id=?", (obj_id,)).fetchone()
+        return key_int(bytes(r[0])) if r else None
+
+    # ------------------------------------------------------------------ materialized sequences
+    def get_seq(self, spec_hash: str):
+        r = self._conn().execute("SELECT data FROM seq_cache WHERE spec_hash=?", (spec_hash,)).fetchone()
+        return unpack(r[0]) if r else None
+
+    def put_seq(self, spec_hash: str, data):
+        self._write(
+            "INSERT OR REPLACE INTO seq_cache(spec_hash, data, created_at) VALUES (?,?,?)",
+            [(spec_hash, pack(data), time.time())],
+            wait=True,
+        )
+
+    # ------------------------------------------------------------------ workspaces & settings
+    def get_workspace(self, ws_id: str) -> dict | None:
+        r = self._conn().execute("SELECT name, state, updated_at FROM workspaces WHERE id=?", (ws_id,)).fetchone()
+        if not r:
+            return None
+        return {"id": ws_id, "name": r[0], "state": json.loads(r[1]), "updated_at": r[2]}
+
+    def put_workspace(self, ws_id: str, name: str, state: dict):
+        self._write(
+            "INSERT OR REPLACE INTO workspaces(id, name, state, updated_at) VALUES (?,?,?,?)",
+            [(ws_id, name, json.dumps(state), time.time())],
+            wait=True,
+        )
+
+    def get_settings(self) -> dict:
+        return {k: json.loads(v) for k, v in self._conn().execute("SELECT key, value FROM settings")}
+
+    def put_settings(self, data: dict):
+        self._write("INSERT OR REPLACE INTO settings(key, value) VALUES (?,?)", [(k, json.dumps(v)) for k, v in data.items()], wait=True)
