@@ -1,25 +1,26 @@
-import { useValuesVersion, values } from "../api/live";
 import { shortText } from "../api/wire";
-import { colorClass, type ViewProps } from ".";
+import type { ViewProps } from ".";
+import { textCss } from "./rules";
 
-export function CsvView({ cls, items, selectedId, colorBy, onSelect }: ViewProps) {
-  useValuesVersion();
-  const copy = () => navigator.clipboard.writeText(items.map((i) => shortText(i.v, 1e9)).join(", "));
+export function CsvView({ rows, selectedId, onSelect }: ViewProps) {
+  const copy = () => navigator.clipboard.writeText(rows.map((r) => shortText(r.item.v, 1e9)).join(", "));
   return (
     <div className="csv-view">
       <button className="link copy" onClick={copy}>
-        copy page
+        copy visible
       </button>
       <p>
-        {items.map((it, i) => (
-          <span key={it.id + i}>
+        {rows.map((r, i) => (
+          <span key={r.item.id + r.index}>
             <span
-              className={`csv-item ${it.id === selectedId ? "sel" : ""} ${colorClass(values.get(cls, it.id), colorBy)}`}
-              onClick={(e) => onSelect(it, e)}
+              className={`csv-item ${r.item.id === selectedId ? "sel" : ""} ${r.deco.dim ? "dim" : ""} ${r.big ? "big" : ""}`}
+              style={textCss(r.deco.style)}
+              title={`#${r.index.toLocaleString()}`}
+              onClick={(e) => onSelect(r.item, e)}
             >
-              {shortText(it.v, 40)}
+              {shortText(r.item.v, 40)}
             </span>
-            {i < items.length - 1 && ", "}
+            {i < rows.length - 1 && ", "}
           </span>
         ))}
       </p>

@@ -1,20 +1,44 @@
 import type { IDockviewPanelProps } from "dockview-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type MouseEvent } from "react";
 import type { PropMeta } from "../api/client";
 import { requestValues, useApp, useObjectValues } from "../api/live";
-import { isError } from "../api/wire";
+import { isError, type Wire } from "../api/wire";
 import { IntView, ValueView } from "../components/NumberView";
+import { SubsetDialog } from "../components/SubsetDialog";
 import type { InspectorParams } from "../workspace";
 
+function Details({ p }: { p: PropMeta }) {
+  const custom = p.kind !== "builtin";
+  return (
+    <div className="prop-details">
+      {p.description && <div>{p.description}</div>}
+      <div className="muted small">
+        {custom ? "custom" : "built-in"} · cost: {p.cost}
+        {p.deps.length > 0 && <> · uses {p.deps.join(", ")}</>} · scope: {p.scope}
+      </div>
+      {custom ? (
+        <div className="muted small">Formula editing for custom properties arrives with the formula engine (Phase 2).</div>
+      ) : (
+        <div className="muted small">Built-in properties are defined in Python modules and can't be edited here.</div>
+      )}
+      <div className="muted small">Tip: Ctrl+click a property to list the objects in the source tab that share its value.</div>
+    </div>
+  );
+}
+
 export function InspectorPanel(props: IDockviewPanelProps<InspectorParams>) {
-  const { cls, item, sourceTitle } = props.params;
+  const { cls, item, sourceTitle, source } = props.params;
   const meta = useApp((s) => s.meta);
+  const setHover = useApp((s) => s.setHover);
   const rec = useObjectValues(cls, item.id);
   const [filter, setFilter] = useState("");
+  const [open, setOpen] = useState<string | null>(null);
+  const [subset, setSubset] = useState<{ meta: PropMeta; value: Wire } | null>(null);
 
   useEffect(() => {
     requestValues(cls, [item.id], null, { owner: props.api.id }).catch(() => {});
   }, [cls, item.id]);
+  useEffect(() => () => setHover(null), []);
 
   const groups = useMemo(() => {
     const g = new Map<string, PropMeta[]>();
@@ -30,6 +54,20 @@ export function InspectorPanel(props: IDockviewPanelProps<InspectorParams>) {
   const total = meta?.props[cls]?.length ?? 0;
   const done = rec ? Object.keys(rec).length : 0;
   const retry = (name: string) => requestValues(cls, [item.id], [name], { retry: true, owner: props.api.id });
+
+  const enter = (p: PropMeta) => {
+    const v = rec?.[p.name];
+    if (source && v !== undefined) setHover({ source, cls, prop: p.name, value: v });
+  };
+  const leave = () => setHover(null);
+  const click = (p: PropMeta, e: MouseEvent) => {
+    const v = rec?.[p.name];
+    if ((e.ctrlKey || e.metaKey) && source && v !== undefined) {
+      setSubset({ meta: p, value: v });
+      return;
+    }
+    setOpen(open === p.name ? null : p.name);
+  };
 
   return (
     <div className="panel inspector">
@@ -52,30 +90,40 @@ export function InspectorPanel(props: IDockviewPanelProps<InspectorParams>) {
             + formula
           </button>
         </div>
+        <div className="muted small hint-line">hover: enlarge matching objects in the list · click: details · Ctrl+click: objects with this value</div>
       </div>
       <div className="insp-body">
         {groups.map(([group, ps]) => {
           const flags = ps.filter((p) => p.result_type === "bool");
           const rows = ps.filter((p) => p.result_type !== "bool");
+          const openFlag = flags.find((f) => f.name === open);
           return (
             <section key={group}>
               <h4>{group}</h4>
               {rows.map((p) => {
                 const v = rec?.[p.name];
                 return (
-                  <div className="prop-row" key={p.name} title={p.description}>
-                    <span className="prop-name">
-                      {p.label}
-                      {p.cost === "expensive" && <span className="cost">⏱</span>}
-                    </span>
-                    <span className="prop-val">
-                      <ValueView w={v} type={p.result_type} />
-                      {isError(v) && v.kind !== "guard" && (
-                        <button className="link" onClick={() => retry(p.name)}>
-                          retry
-                        </button>
-                      )}
-                    </span>
+                  <div key={p.name}>
+                    <div
+                      className={`prop-row ${open === p.name ? "open" : ""}`}
+                      onMouseEnter={() => enter(p)}
+                      onMouseLeave={leave}
+                      onClick={(e) => click(p, e)}
+                    >
+                      <span className="prop-name">
+                        {p.label}
+                        {p.cost === "expensive" && <span className="cost">⏱</span>}
+                      </span>
+                      <span className="prop-val" onClick={(e) => (e.target as HTMLElement).closest("button") && e.stopPropagation()}>
+                        <ValueView w={v} type={p.result_type} />
+                        {isError(v) && v.kind !== "guard" && (
+                          <button className="link" onClick={() => retry(p.name)}>
+                            retry
+                          </button>
+                        )}
+                      </span>
+                    </div>
+                    {open === p.name && <Details p={p} />}
                   </div>
                 );
               })}
@@ -88,9 +136,14 @@ export function InspectorPanel(props: IDockviewPanelProps<InspectorParams>) {
                     return (
                       <span
                         key={p.name}
-                        className={`flag ${cls2}`}
+                        className={`flag ${cls2} ${open === p.name ? "open" : ""}`}
                         title={`${p.description}${isError(v) ? `\n${v.$error}` : ""}`}
-                        onClick={() => isError(v) && v.kind !== "guard" && retry(p.name)}
+                        onMouseEnter={() => enter(p)}
+                        onMouseLeave={leave}
+                        onClick={(e) => {
+                          if (isError(v) && v.kind !== "guard" && !e.ctrlKey) retry(p.name);
+                          else click(p, e);
+                        }}
                       >
                         {p.label}
                       </span>
@@ -98,10 +151,12 @@ export function InspectorPanel(props: IDockviewPanelProps<InspectorParams>) {
                   })}
                 </div>
               )}
+              {openFlag && <Details p={openFlag} />}
             </section>
           );
         })}
       </div>
+      {subset && source && <SubsetDialog sourceId={source} meta={subset.meta} value={subset.value} onClose={() => setSubset(null)} />}
     </div>
   );
 }

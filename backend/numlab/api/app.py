@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel
 
 from numlab import __version__
+from numlab.api.scans import Scanner
 from numlab.api.services import CollectionService, ComputeService, Hub, Objects, UserError, job_listener
 from numlab.core.expr import ExprError, SizeError
 from numlab.core.numbers import to_wire
@@ -52,6 +53,14 @@ class WindowIn(SpecIn):
     limit: int = 500
 
 
+class StatsIn(SpecIn):
+    props: list[str] | None = None
+    scope: str = "page"  # page | all
+    offset: int = 0
+    limit: int = 500
+    sample: int = 10_000
+
+
 class ValuesIn(BaseModel):
     cls: str = "integer"
     ids: list[str]
@@ -83,6 +92,7 @@ def create_app(data_dir=None, settings_override: dict | None = None) -> FastAPI:
         S.objects = Objects(S.store)
         S.compute = ComputeService(S.sup, S.store, S.settings, S.hub)
         S.collections = CollectionService(S.sup, S.store, S.primes, S.objects, S.settings)
+        S.collections.scanner = Scanner(S.collections, S.sup, S.store, S.settings)
         S.store.register_props([p.meta() for ps in REGISTRY.props.values() for p in ps.values()])
 
         async def probe_gpu():
@@ -152,7 +162,26 @@ def create_app(data_dir=None, settings_override: dict | None = None) -> FastAPI:
     async def describe(body: SpecIn):
         spec = S.collections.normalize(body.spec)
         length = await S.collections.length(spec, body.owner)
-        return {"spec": spec, "title": S.collections.title(spec), "length": length, "hash": S.collections.spec_hash(spec)}
+        return {
+            "spec": spec,
+            "title": S.collections.title(spec),
+            "length": length,
+            "failed": await S.collections.failed_count(spec, body.owner),
+            "hash": S.collections.spec_hash(spec),
+        }
+
+    @app.post("/api/collections/stats")
+    async def stats(body: StatsIn):
+        spec = S.collections.normalize(body.spec)
+        props = body.props if body.props is not None else REGISTRY.prop_names(spec["cls"])
+        for pname in props:
+            if pname not in REGISTRY.props[spec["cls"]]:
+                raise UserError(f"unknown property {pname}")
+        if body.scope not in ("page", "all"):
+            raise UserError("scope must be page or all")
+        return await S.collections.scanner.stats(
+            spec, props, body.scope, body.offset, min(body.limit, 20_000), max(100, min(body.sample, 200_000)), body.owner
+        )
 
     @app.post("/api/collections/window")
     async def window(body: WindowIn):

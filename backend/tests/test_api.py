@@ -76,3 +76,39 @@ def test_timeout_blames_one_object_and_finishes_the_rest(client):
     assert vals[hard]["euler_phi"]["kind"] == "timeout"
     assert vals[hard]["num_digits"] == 200
     assert vals[hard]["is_prime"] is False
+
+
+def test_filter_collections(client):
+    base = {"kind": "sequence", "name": "primes", "params": {"upto": 1000}}
+    twin = {"kind": "filter", "base": base, "where": [{"prop": "is_twin_prime", "op": "true"}]}
+    r = client.post("/api/collections/window", json={"spec": twin, "limit": 10}).json()
+    assert r["length"] == 69 and [i["v"] for i in r["items"]][:5] == [3, 5, 7, 11, 13]
+    neg = dict(twin, negate=True)
+    assert client.post("/api/collections/describe", json={"spec": neg}).json()["length"] == 168 - 69
+    mod = {"kind": "filter", "base": {"kind": "range", "start": 1, "stop": 100},
+           "where": [{"prop": "divisor_count", "op": "eq", "value": 2}, {"prop": "digital_root", "op": "ge", "value": 5}],
+           "mode": "all"}
+    r = client.post("/api/collections/window", json={"spec": mod, "limit": 100}).json()
+    import sympy
+
+    expected = [q for q in sympy.primerange(2, 101) if 1 + (q - 1) % 9 >= 5]
+    assert [i["v"] for i in r["items"]] == expected
+    nested = {"kind": "filter", "base": twin, "where": [{"prop": "is_palindrome", "op": "true"}]}
+    r = client.post("/api/collections/window", json={"spec": nested, "limit": 100}).json()
+    assert [i["v"] for i in r["items"]] == [3, 5, 7, 11, 101, 151, 181, 191, 313]
+    bad = client.post("/api/collections/describe", json={"spec": {"kind": "filter", "base": base, "where": [{"prop": "nope", "op": "true"}]}})
+    assert bad.status_code == 422
+
+
+def test_stats(client):
+    spec = {"kind": "range", "start": 1, "stop": 1000}
+    r = client.post("/api/collections/stats", json={"spec": spec, "scope": "all", "props": ["is_prime", "euler_phi", "abundancy_class", "is_perfect", "is_fermat", "factorization"]}).json()
+    assert r["scanned"] == 1000 and r["failed"] == 0 and not r["sampled"]
+    assert r["props"]["is_prime"]["true"] == 168
+    assert r["props"]["euler_phi"]["numeric"]["max"] == 996
+    assert dict(r["props"]["abundancy_class"]["categories"])["perfect"] == 3
+    assert r["props"]["factorization"]["numeric_of"] == "length"
+    assert {"prop": "is_fermat", "reason": "never true"} not in r["absent"]  # 3, 5, 17, 257 are Fermat
+    big = client.post("/api/collections/stats", json={"spec": {"kind": "sequence", "name": "primes", "params": {"upto": 10**7}}, "scope": "all", "sample": 2000, "props": ["is_prime", "digit_sum"]}).json()
+    assert big["sampled"] and big["props"]["is_prime"]["true"] == big["scanned"]
+    assert {"prop": "is_prime", "reason": "never true"} not in big["absent"]

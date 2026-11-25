@@ -83,8 +83,13 @@ export async function requestValues(
 }
 
 // ------------------------------------------------------------------ app store (jobs, meta, connection)
+/** Inspector hover: enlarge objects in the source tab that share this property value. */
+export type Hover = { source: string; cls: string; prop: string; value: Wire } | null;
+
 type AppState = {
   meta: Meta | null;
+  hover: Hover;
+  setHover: (h: Hover) => void;
   jobs: Record<string, JobInfo>;
   connected: boolean;
   setMeta: (m: Meta) => void;
@@ -93,6 +98,8 @@ type AppState = {
 
 export const useApp = create<AppState>((set) => ({
   meta: null,
+  hover: null,
+  setHover: (hover) => set({ hover }),
   jobs: {},
   connected: false,
   setMeta: (meta) => set({ meta }),

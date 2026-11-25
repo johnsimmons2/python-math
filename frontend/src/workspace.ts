@@ -3,6 +3,7 @@ import type { DockviewApi } from "dockview-react";
 import { api, type CollectionSpec } from "./api/client";
 import type { Item } from "./api/wire";
 import { shortText } from "./api/wire";
+import type { Rule } from "./views/rules";
 
 export const WORKSPACE_ID = "default";
 
@@ -11,6 +12,7 @@ let saveTimer: number | undefined;
 
 export function setDock(d: DockviewApi) {
   dock = d;
+  if (import.meta.env.DEV) (window as any).__dock = d; // debugging aid in dev builds only
 }
 export function getDock() {
   return dock;
@@ -32,7 +34,11 @@ export type CollectionParams = {
   view: string;
   page: number;
   pageSize: number;
-  colorBy: string | null;
+  colorBy?: string | null; // legacy, migrated into rules
+  rules?: Rule[];
+  tileProps?: string[];
+  tileLayout?: "grid" | "row";
+  statsScope?: { scope: "page" | "all"; sample: number };
 };
 
 export type InspectorParams = {
@@ -55,7 +61,7 @@ export function openLauncher(referencePanel?: string) {
 
 export function openCollection(spec: CollectionSpec, title: string, replacePanelId?: string) {
   if (!dock) return;
-  const params: CollectionParams = { spec, title, view: "tiles", page: 0, pageSize: 500, colorBy: null };
+  const params: CollectionParams = { spec, title, view: "tiles", page: 0, pageSize: 500, rules: [], tileProps: [], tileLayout: "grid" };
   const ref = replacePanelId ?? dock.activePanel?.id;
   dock.addPanel({
     id: uid("col"),

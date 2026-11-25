@@ -1,10 +1,13 @@
 import type { IDockviewPanelProps } from "dockview-react";
 import { useEffect, useMemo, useState, type MouseEvent } from "react";
-import { api } from "../api/client";
-import { requestValues, useApp } from "../api/live";
+import { api, type CollectionSpec } from "../api/client";
+import { useApp } from "../api/live";
 import type { Item } from "../api/wire";
+import { RulesEditor } from "../components/RulesEditor";
 import { viewsFor } from "../views";
-import { openInspector, scheduleSave, type CollectionParams } from "../workspace";
+import { activeRules, migrateRules, ruleToCond, useRows, type Rule } from "../views/rules";
+import { StatsView } from "../views/StatsView";
+import { openCollection, openInspector, scheduleSave, type CollectionParams } from "../workspace";
 
 const PAGE_SIZES = [100, 500, 2000, 10000];
 
@@ -12,17 +15,28 @@ export function CollectionPanel(props: IDockviewPanelProps<CollectionParams>) {
   const p = props.params;
   const cls = p.spec.cls ?? "integer";
   const meta = useApp((s) => s.meta);
-  const [state, setState] = useState(p);
+  const hover = useApp((s) => s.hover);
+  const [state, setState] = useState<CollectionParams>(() => ({
+    ...p,
+    rules: migrateRules(p),
+    colorBy: undefined,
+    tileProps: p.tileProps ?? [],
+    tileLayout: p.tileLayout ?? "grid",
+  }));
   const [data, setData] = useState<{ length: number; offset: number; items: Item[] } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [jump, setJump] = useState("");
+  const [popover, setPopover] = useState<"rules" | "tileProps" | null>(null);
+  const [hiddenTotal, setHiddenTotal] = useState<{ key: string; n: number | null; busy: boolean } | null>(null);
 
   const update = (patch: Partial<CollectionParams>) => {
-    const next = { ...state, ...patch };
-    setState(next);
-    props.api.updateParameters(next);
+    setState((s) => {
+      const next = { ...s, ...patch };
+      props.api.updateParameters(next);
+      return next;
+    });
     scheduleSave();
   };
 
@@ -41,18 +55,15 @@ export function CollectionPanel(props: IDockviewPanelProps<CollectionParams>) {
     };
   }, [specKey, state.page, state.pageSize]);
 
-  // ask for the color-by property for the visible page
-  useEffect(() => {
-    if (!state.colorBy || !data) return;
-    const ids = data.items.map((i) => i.id);
-    requestValues(cls, ids, [state.colorBy], { pool: ids.length > 200 ? "batch" : "interactive", owner: props.api.id }).catch(
-      () => {},
-    );
-  }, [state.colorBy, data]);
-
+  const propMeta = meta?.props[cls] ?? [];
+  const metaByName = useMemo(() => Object.fromEntries(propMeta.map((m) => [m.name, m])), [propMeta]);
   const views = viewsFor("list", cls);
   const view = views.find((v) => v.id === state.view) ?? views[0];
-  const boolProps = useMemo(() => (meta?.props[cls] ?? []).filter((m) => m.result_type === "bool"), [meta, cls]);
+  const rules = state.rules ?? [];
+  const tileProps = view.id === "tiles" ? (state.tileProps ?? []) : [];
+  const myHover = hover && hover.source === props.api.id ? { prop: hover.prop, value: hover.value } : null;
+
+  const { rows, hidden } = useRows(cls, data?.items ?? [], data?.offset ?? 0, rules, tileProps, props.api.id, myHover);
 
   const length = data?.length ?? 0;
   const pages = Math.max(1, Math.ceil(length / state.pageSize));
@@ -63,13 +74,34 @@ export function CollectionPanel(props: IDockviewPanelProps<CollectionParams>) {
     openInspector(props.api.id, state.title, cls, item, e.ctrlKey || e.metaKey);
   };
 
+  // hidden objects across the whole set = a backend filter over the hide rules
+  const hideRules = activeRules(rules).filter((r) => r.effect === "hide");
+  const hideSpec = (negate: boolean): CollectionSpec => ({
+    kind: "filter",
+    base: state.spec,
+    where: hideRules.map(ruleToCond),
+    mode: "any",
+    negate,
+  });
+  const hideKey = JSON.stringify(hideRules.map(ruleToCond)) + specKey;
+  const countHiddenTotal = () => {
+    setHiddenTotal({ key: hideKey, n: null, busy: true });
+    api
+      .describe(hideSpec(false), props.api.id)
+      .then((d) => setHiddenTotal({ key: hideKey, n: d.length, busy: false }))
+      .catch(() => setHiddenTotal(null));
+  };
+  const openVisible = async () => {
+    const d = await api.describe(hideSpec(true), props.api.id);
+    openCollection(d.spec, d.title);
+  };
+
   const View = view.component;
+  const nRules = activeRules(rules).length;
   return (
-    <div className="panel collection">
-      <div className="toolbar">
-        <span className="count">
-          {data ? `${length.toLocaleString()} ${length === 1 ? "item" : "items"}` : "…"}
-        </span>
+    <div className="panel collection" onClick={() => setPopover(null)}>
+      <div className="toolbar" onClick={(e) => e.stopPropagation()}>
+        <span className="count">{data ? `${length.toLocaleString()} ${length === 1 ? "item" : "items"}` : "…"}</span>
         <div className="seg small">
           {views.map((v) => (
             <button key={v.id} className={v.id === view.id ? "on" : ""} onClick={() => update({ view: v.id })}>
@@ -77,17 +109,65 @@ export function CollectionPanel(props: IDockviewPanelProps<CollectionParams>) {
             </button>
           ))}
         </div>
-        <label className="inline">
-          highlight
-          <select value={state.colorBy ?? ""} onChange={(e) => update({ colorBy: e.target.value || null })}>
-            <option value="">none</option>
-            {boolProps.map((m) => (
-              <option key={m.name} value={m.name}>
-                {m.label}
-              </option>
-            ))}
-          </select>
-        </label>
+        {view.id !== "stats" && (
+          <>
+            <div className="pop-anchor">
+              <button className={nRules ? "active" : ""} onClick={() => setPopover(popover === "rules" ? null : "rules")}>
+                Highlight &amp; filter{nRules ? ` (${nRules})` : ""} ▾
+              </button>
+              {popover === "rules" && (
+                <RulesEditor rules={rules} meta={propMeta} onChange={(r: Rule[]) => update({ rules: r })} onClose={() => setPopover(null)} />
+              )}
+            </div>
+            {view.id === "tiles" && (
+              <>
+                <div className="seg small" title="tile layout">
+                  <button className={state.tileLayout !== "row" ? "on" : ""} onClick={() => update({ tileLayout: "grid" })}>
+                    Grid
+                  </button>
+                  <button className={state.tileLayout === "row" ? "on" : ""} onClick={() => update({ tileLayout: "row" })}>
+                    One row
+                  </button>
+                </div>
+                <div className="pop-anchor">
+                  <button className={tileProps.length ? "active" : ""} onClick={() => setPopover(popover === "tileProps" ? null : "tileProps")}>
+                    Tile properties{tileProps.length ? ` (${tileProps.length})` : ""} ▾
+                  </button>
+                  {popover === "tileProps" && (
+                    <div className="props-pop" onClick={(e) => e.stopPropagation()}>
+                      <div className="drawer-head">
+                        <b>Show under each tile</b>
+                        <span className="spacer" />
+                        {tileProps.length > 0 && (
+                          <button className="link" onClick={() => update({ tileProps: [] })}>
+                            none
+                          </button>
+                        )}
+                      </div>
+                      <div className="props-pop-list">
+                        {propMeta.map((m) => (
+                          <label key={m.name} title={m.description}>
+                            <input
+                              type="checkbox"
+                              checked={tileProps.includes(m.name)}
+                              onChange={(e) =>
+                                update({
+                                  tileProps: e.target.checked ? [...tileProps, m.name] : tileProps.filter((x) => x !== m.name),
+                                })
+                              }
+                            />
+                            {m.label}
+                            {m.cost === "expensive" && <span className="cost">⏱</span>}
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+          </>
+        )}
         <span className="spacer" />
         <label className="inline">
           per page
@@ -100,21 +180,13 @@ export function CollectionPanel(props: IDockviewPanelProps<CollectionParams>) {
           </select>
         </label>
         <div className="pager">
-          <button disabled={state.page === 0} onClick={() => go(0)} title="first page">
-            «
-          </button>
-          <button disabled={state.page === 0} onClick={() => go(state.page - 1)} title="previous page">
-            ‹
-          </button>
+          <button disabled={state.page === 0} onClick={() => go(0)} title="first page">«</button>
+          <button disabled={state.page === 0} onClick={() => go(state.page - 1)} title="previous page">‹</button>
           <span>
             {(state.page + 1).toLocaleString()} / {pages.toLocaleString()}
           </span>
-          <button disabled={state.page >= pages - 1} onClick={() => go(state.page + 1)} title="next page">
-            ›
-          </button>
-          <button disabled={state.page >= pages - 1} onClick={() => go(pages - 1)} title="last page">
-            »
-          </button>
+          <button disabled={state.page >= pages - 1} onClick={() => go(state.page + 1)} title="next page">›</button>
+          <button disabled={state.page >= pages - 1} onClick={() => go(pages - 1)} title="last page">»</button>
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -127,18 +199,54 @@ export function CollectionPanel(props: IDockviewPanelProps<CollectionParams>) {
           </form>
         </div>
       </div>
+      {view.id !== "stats" && hideRules.length > 0 && (
+        <div className="hidden-bar">
+          <b>{hidden.toLocaleString()}</b> hidden on this page
+          {hiddenTotal && hiddenTotal.key === hideKey ? (
+            hiddenTotal.busy ? (
+              <span className="muted"> · counting whole set… <span className="spinner" /></span>
+            ) : (
+              <span>
+                {" "}· <b>{hiddenTotal.n?.toLocaleString()}</b> of {length.toLocaleString()} hidden in the whole set
+              </span>
+            )
+          ) : (
+            <button className="link" onClick={countHiddenTotal}>
+              count in whole set
+            </button>
+          )}
+          <button className="link" onClick={openVisible}>
+            open visible objects as a new tab
+          </button>
+        </div>
+      )}
       <div className="view-body">
         {error && <div className="error-box">{error}</div>}
-        {loading && !data && <div className="empty"><span className="spinner" /> materializing… (progress in Jobs)</div>}
-        {data && (
+        {loading && !data && (
+          <div className="empty">
+            <span className="spinner" /> materializing… (progress in Jobs)
+          </div>
+        )}
+        {data && view.id === "stats" && (
+          <StatsView
+            spec={state.spec}
+            offset={data.offset}
+            limit={state.pageSize}
+            owner={props.api.id}
+            meta={propMeta}
+            initial={state.statsScope ?? { scope: "page", sample: 10_000 }}
+            onScope={(s) => update({ statsScope: s })}
+          />
+        )}
+        {data && View && (
           <div className={loading ? "stale" : ""}>
             <View
               cls={cls}
-              items={data.items}
-              offset={data.offset}
+              rows={rows}
               selectedId={selected}
-              colorBy={state.colorBy}
               onSelect={onSelect}
+              tileProps={tileProps.map((n) => metaByName[n]).filter(Boolean)}
+              tileLayout={state.tileLayout ?? "grid"}
             />
           </div>
         )}

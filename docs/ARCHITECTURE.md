@@ -32,7 +32,12 @@ Name: **numlab**. The original `uni` code lives in `legacy/` and was ported into
   - collection tab with comma-list, tiles and number-line views, highlight-by-property and paging;
   - inspector side tab (Ctrl+click opens another);
   - jobs drawer and engine settings, including watchdog test buttons.
-- **Tests:** `backend/tests`, 17 tests. They cover the watchdog kill, timeout blame, caching, sieve correctness and known values from number theory.
+- **Exploration features added after Phase 1:**
+  - **Rules** (`frontend/src/views/rules.ts`): any number of highlight, grey-out and hide rules per tab. Highlights can set fill, text, underline, border and bold. The tab shows how many objects are hidden on the page and in the whole set.
+  - **Navigation:** pan and zoom on the number line and on single-row tiles. Tiles can show property sub-tiles.
+  - **Inspector:** hovering a property enlarges matching objects in the list. Ctrl+click opens a dialog that builds a with/without subset. That subset is a new `filter` collection kind, materialized by `api/scans.py` with parallel `scan_chunk` jobs.
+  - **Statistics view:** summary, absent properties, numeric/boolean/category tables and charts, for the page or a sampled whole set.
+- **Tests:** `backend/tests`, 19 tests. They cover the watchdog kill, timeout blame, caching, sieve correctness and known values from number theory.
 
 ---
 

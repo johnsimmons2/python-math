@@ -57,6 +57,44 @@ def compute_props(ctx, cls: str, items: list):
     return n
 
 
+def scan_chunk(ctx, cls: str, items: list, props: list[str] | None = None, where: list[dict] | None = None,
+               mode: str = "all", negate: bool = False):
+    """Evaluate conditions and/or collect property values over a chunk of objects.
+
+    Returns {"match": [indices into items], "values": {prop: [value per item]}}. Used by
+    filtered collections (where=...) and statistics (props=...).
+    """
+    from numlab.core.conditions import evaluate
+    from numlab.core.registry import REGISTRY, Resolver
+
+    props = props or []
+    index = {name: i for i, name in enumerate(REGISTRY.prop_names(cls))}
+
+    def mark(name, token=None):
+        if name is None:
+            ctx.mark(token)
+            return None
+        prev = ctx.marker
+        ctx.mark(index[name])
+        return prev
+
+    match: list[int] = []
+    cols: dict[str, list] = {p: [] for p in props}
+    n = len(items)
+    for i, x in enumerate(items):
+        ctx.tick(i, n)
+        r = Resolver(REGISTRY, cls, x, mark=mark)
+        if where:
+            hits = (evaluate(c, r.get(c["prop"])) for c in where)
+            ok = all(hits) if mode == "all" else any(hits)
+            if ok != negate:
+                match.append(i)
+        for p in props:
+            cols[p].append(r.get(p))
+    ctx.tick(n, n)
+    return {"match": match, "values": cols}
+
+
 def sequence_window(ctx, name: str, params: dict, offset: int, limit: int):
     from numlab.core.registry import REGISTRY
 
@@ -139,6 +177,7 @@ TASKS = {
     f.__name__: f
     for f in (
         compute_props,
+        scan_chunk,
         sequence_window,
         sequence_generate,
         sieve_block,

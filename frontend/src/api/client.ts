@@ -29,7 +29,53 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
 export type CollectionSpec =
   | { kind: "explicit"; ids: string[]; source?: string; cls?: string }
   | { kind: "range"; start: string; stop: string; step: string; cls?: string }
-  | { kind: "sequence"; name: string; params: Record<string, any>; cls?: string };
+  | { kind: "sequence"; name: string; params: Record<string, any>; cls?: string }
+  | { kind: "filter"; base: CollectionSpec; where: Cond[]; mode?: "all" | "any"; negate?: boolean; cls?: string };
+
+export type Op = "true" | "false" | "eq" | "ne" | "lt" | "le" | "gt" | "ge" | "defined" | "error";
+export type Cond = { prop: string; op: Op; value?: Wire };
+
+export type NumericSummary = {
+  count: number;
+  min?: Wire;
+  max?: Wire;
+  mean?: Wire;
+  median?: Wire;
+  std?: number | null;
+  distinct?: number;
+  top?: [Wire, number][];
+  hist?:
+    | { kind: "values"; labels: Wire[]; counts: number[] }
+    | { kind: "bins"; edges: number[]; counts: number[]; log: boolean }
+    | { kind: "none" };
+  log?: boolean;
+  series?: [number, number | null, number][];
+};
+
+export type PropStats = {
+  type: string;
+  count: number;
+  defined: number;
+  errors: number;
+  true?: number;
+  false?: number;
+  series?: [number, number | null, number][];
+  numeric?: NumericSummary;
+  numeric_of?: string;
+  categories?: [string, number][];
+};
+
+export type Stats = {
+  length: number;
+  scanned: number;
+  failed: number;
+  sampled: boolean;
+  sample_note: string | null;
+  range: { min: Wire; max: Wire };
+  x: NumericSummary;
+  props: Record<string, PropStats>;
+  absent: { prop: string; reason: string }[];
+};
 
 export type PropMeta = {
   name: string;
@@ -91,7 +137,9 @@ export const api = {
   health: () => req<Health>("GET", "/api/health"),
   parse: (text: string, force = false) => req<{ items: Item[] }>("POST", "/api/parse", { text, force }),
   describe: (spec: CollectionSpec, owner?: string) =>
-    req<{ spec: CollectionSpec; title: string; length: number; hash: string }>("POST", "/api/collections/describe", { spec, owner }),
+    req<{ spec: CollectionSpec; title: string; length: number; failed: number; hash: string }>("POST", "/api/collections/describe", { spec, owner }),
+  stats: (body: { spec: CollectionSpec; props?: string[] | null; scope: "page" | "all"; offset?: number; limit?: number; sample?: number; owner?: string }) =>
+    req<Stats>("POST", "/api/collections/stats", body),
   window: (spec: CollectionSpec, offset: number, limit: number, owner?: string) =>
     req<{ length: number; offset: number; items: Item[] }>("POST", "/api/collections/window", { spec, offset, limit, owner }),
   values: (body: { cls: string; ids: string[]; props?: string[] | null; pool?: string; owner?: string; retry?: boolean }) =>

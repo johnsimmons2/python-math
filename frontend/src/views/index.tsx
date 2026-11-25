@@ -1,18 +1,20 @@
 // View registry. A view declares which collection shapes/classes it can render; the
 // collection tab offers only the views that fit. New modules add views here.
 import type { ComponentType, MouseEvent } from "react";
+import type { PropMeta } from "../api/client";
 import type { Item } from "../api/wire";
 import { CsvView } from "./CsvView";
 import { NumberLineView } from "./NumberLineView";
+import type { Row } from "./rules";
 import { TilesView } from "./TilesView";
 
 export type ViewProps = {
   cls: string;
-  items: Item[];
-  offset: number;
+  rows: Row[]; // visible (non-hidden) items with their decorations
   selectedId: string | null;
-  colorBy: string | null;
   onSelect: (item: Item, e: MouseEvent) => void;
+  tileProps: PropMeta[]; // properties shown as sub-tiles
+  tileLayout: "grid" | "row";
 };
 
 export type ViewDef = {
@@ -20,25 +22,16 @@ export type ViewDef = {
   label: string;
   shapes: string[]; // "list"
   classes: string[]; // "*" = any
-  component: ComponentType<ViewProps>;
+  component: ComponentType<ViewProps> | null; // null = special view handled by the panel (stats)
 };
 
 export const VIEWS: ViewDef[] = [
   { id: "csv", label: "Comma list", shapes: ["list"], classes: ["*"], component: CsvView },
   { id: "tiles", label: "Tiles", shapes: ["list"], classes: ["*"], component: TilesView },
   { id: "line", label: "Number line", shapes: ["list"], classes: ["integer"], component: NumberLineView },
+  { id: "stats", label: "Statistics", shapes: ["list"], classes: ["*"], component: null },
 ];
 
 export function viewsFor(shape: string, cls: string) {
   return VIEWS.filter((v) => v.shapes.includes(shape) && (v.classes.includes("*") || v.classes.includes(cls)));
-}
-
-/** CSS class for an item given the color-by boolean property. */
-export function colorClass(rec: Record<string, any> | undefined, prop: string | null) {
-  if (!prop) return "";
-  const v = rec?.[prop];
-  if (v === undefined) return "c-pending";
-  if (v === true) return "c-true";
-  if (v === false) return "c-false";
-  return "c-error";
 }

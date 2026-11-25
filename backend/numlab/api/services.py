@@ -299,6 +299,22 @@ class CollectionService:
                 if c < 1:
                     raise UserError("count must be at least 1")
             return {"kind": "sequence", "cls": seq.cls, "name": name, "params": params}
+        if kind == "filter":
+            from numlab.core.conditions import validate
+
+            base = self.normalize(spec.get("base") or {})
+            where = spec.get("where") or []
+            if not where:
+                raise UserError("a filter needs at least one condition")
+            try:
+                where = validate(base["cls"], where)
+            except (KeyError, ValueError) as e:
+                raise UserError(str(e)) from None
+            mode = spec.get("mode", "all")
+            if mode not in ("all", "any"):
+                raise UserError("mode must be all or any")
+            return {"kind": "filter", "cls": base["cls"], "base": base, "where": where, "mode": mode,
+                    "negate": bool(spec.get("negate"))}
         raise UserError(f"unknown collection kind {kind!r}")
 
     def title(self, spec: dict) -> str:
@@ -309,6 +325,8 @@ class CollectionService:
         if k == "range":
             step = "" if spec["step"] == "1" else f" step {spec['step']}"
             return f"{_short(spec['start'])}..{_short(spec['stop'])}{step}"
+        if k == "filter":
+            return self.scanner.title(spec)
         seq = REGISTRY.sequences[spec["name"]]
         p = spec["params"]
         if seq.special == "primes":
@@ -360,6 +378,18 @@ class CollectionService:
         await asyncio.to_thread(self.store.put_seq, h, data)
         return data
 
+    async def _filtered(self, spec, owner) -> dict:
+        from numlab.core.numbers import from_wire
+
+        try:
+            py = dict(spec, where=[dict(c, value=from_wire(c.get("value"))) for c in spec["where"]])
+            return await self.scanner.filtered(py, owner)
+        except ValueError as e:
+            raise UserError(str(e)) from None
+
+    async def failed_count(self, spec, owner) -> int:
+        return (await self._filtered(spec, owner))["failed"] if spec["kind"] == "filter" else 0
+
     # -------------------------------------------------------------- public
     async def length(self, spec: dict, owner=None) -> int:
         k = spec["kind"]
@@ -368,6 +398,8 @@ class CollectionService:
         if k == "range":
             a, b, s = int(spec["start"]), int(spec["stop"]), int(spec["step"])
             return max(0, (b - a) // s + 1)
+        if k == "filter":
+            return len((await self._filtered(spec, owner))["items"])
         seq = REGISTRY.sequences[spec["name"]]
         p = spec["params"]
         if seq.special == "primes":
@@ -387,6 +419,8 @@ class CollectionService:
         if k == "range":
             a, s = int(spec["start"]), int(spec["step"])
             return [a + s * i for i in range(offset, offset + limit)]
+        if k == "filter":
+            return (await self._filtered(spec, owner))["items"][offset : offset + limit]
         seq = REGISTRY.sequences[spec["name"]]
         p = spec["params"]
         if seq.special == "primes":

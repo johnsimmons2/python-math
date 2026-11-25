@@ -96,6 +96,21 @@ def to_wire(v):
     return str(v)
 
 
+def from_wire(w):
+    """Inverse of to_wire for client-supplied values (big summaries cannot be inverted)."""
+    if isinstance(w, list):
+        return [from_wire(x) for x in w]
+    if isinstance(w, dict):
+        if "$int" in w:
+            return int(w["$int"])
+        if "$float" in w:
+            return float(w["$float"])
+        if "$big" in w:
+            raise ValueError("a summarized huge integer cannot be used as a value here")
+        return {k: from_wire(v) for k, v in w.items()}
+    return w
+
+
 # --------------------------------------------------------------------------- persisted values (msgpack)
 _EXT_BIGINT = 1
 _I64_MIN, _U64_MAX = -(2**63), 2**64 - 1
