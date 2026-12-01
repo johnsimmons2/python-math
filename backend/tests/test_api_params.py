@@ -134,3 +134,43 @@ def test_filters_that_met_a_limit_are_recomputed(client):
     assert client.post("/api/collections/describe", json={"spec": spec}).json()["length"] == 3
     client.put("/api/settings", json={"guards.semiperfect_max_n": None})
     assert client.post("/api/collections/describe", json={"spec": spec}).json()["length"] == 0
+
+
+# ---------------------------------------------------------------- with formula properties (Phase 2)
+T = "tab:m1"
+
+
+def test_formulas_meet_parameters(client):
+    """Tab formulas (name@tab) and parameterized refs work side by side everywhere."""
+    f = client.post("/api/formulas", json={"display": "twice_mod", "source": "2 * x.mod", "scope": T}).json()
+    assert f["name"] == f["ref"] == "twice_mod@m1" and f["params"] == []
+    v = wait_values(client, ["7"], [f["ref"], "mod(m=6)"], [f["ref"], "mod(m=6)"])
+    assert v["7"] == {"twice_mod@m1": 6, "mod(m=6)": 1}
+    spec = {"kind": "filter", "base": {"kind": "range", "start": 1, "stop": 20}, "where": [
+        {"prop": "twice_mod@m1", "op": "eq", "value": 2}, {"prop": "mod(m=3)", "op": "eq", "value": 0}]}
+    w = client.post("/api/collections/window", json={"spec": spec, "limit": 20}).json()
+    assert [i["v"] for i in w["items"]] == [9]
+    s = client.post("/api/collections/stats", json={"spec": spec["base"], "scope": "all", "props": ["twice_mod@m1", "mod(m=6)"]}).json()
+    assert set(s["props"]) == {"twice_mod@m1", "mod(m=6)"} and s["failed"] == 0
+
+
+def test_metric_means_are_exact(client):
+    r = client.post("/api/collections/metrics", json={"spec": {"kind": "range", "start": 1, "stop": 4}, "scope": T, "metrics": [
+        {"id": "a", "agg": "mean", "expr": "x"}, {"id": "b", "agg": "mean", "expr": "x.mod", "where": "x < 4"}]}).json()
+    by = {m["id"]: m["value"] for m in r["results"]}
+    assert (by["a"]["$frac"]["n"], by["a"]["$frac"]["d"]) == (5, 2) and by["b"] == 2
+
+
+def test_builtin_names_cannot_be_redefined(client):
+    r = client.post("/api/formulas", json={"display": "sopfr", "source": "x + 1", "scope": "global"})
+    assert r.status_code == 422
+    v = wait_values(client, ["12"], ["sopfr"], ["sopfr"])
+    assert v["12"]["sopfr"] == 7
+
+
+def test_slow_formula_is_blamed_alone(client):
+    client.post("/api/formulas", json={"display": "spin", "kind": "python", "scope": T,
+                                       "source": "while True:\n    pass\nreturn 1"})
+    v = wait_values(client, ["12"], ["spin@m1", "num_digits", "mod(m=5)"], ["spin@m1", "num_digits", "mod(m=5)"], timeout=60)
+    assert v["12"]["spin@m1"]["kind"] == "timeout" and "spin@m1" in v["12"]["spin@m1"]["$error"]
+    assert v["12"]["num_digits"] == 2 and v["12"]["mod(m=5)"] == 2

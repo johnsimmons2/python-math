@@ -20,11 +20,16 @@ const k = (cls: string, id: string) => `${cls}|${id}`;
 function notifyGlobal() {
   if (rafPending) return;
   rafPending = true;
-  requestAnimationFrame(() => {
+  // Batch to the next frame, but never depend on frames alone: hidden or throttled pages may not
+  // fire requestAnimationFrame, which would leave every view waiting forever.
+  const flush = () => {
+    if (!rafPending) return;
     rafPending = false;
     globalVersion++;
     globalListeners.forEach((f) => f());
-  });
+  };
+  requestAnimationFrame(flush);
+  setTimeout(flush, 100);
 }
 
 export const values = {
@@ -142,6 +147,8 @@ function handle(msg: any) {
         useApp.getState().upsertJobs(js);
       }, 150);
     }
+  } else if (msg.type === "meta") {
+    api.meta().then(useApp.getState().setMeta).catch(() => {});
   } else if (msg.type === "hello") {
     useApp.getState().upsertJobs(msg.jobs);
   } else if (msg.type === "batch") {

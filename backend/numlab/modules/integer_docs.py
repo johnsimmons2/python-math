@@ -288,6 +288,12 @@ D = {
         oeis="A000396",
     ),
     # ------------------------------------------------------------------ dynamics
+    "totient_iterations": dict(
+        summary="How many times φ must be applied to reach 1.",
+        meaning="n, φ(n), φ(φ(n)), … always reaches 1; this counts the steps. Its growth is about log₂ n, since φ(n) is even for n > 2.",
+        calculation="Iterates Euler's totient (via factorization) until the value is 1. The steps open as a 'totient chain' tab.",
+        oeis="A003434",
+    ),
     "collatz_steps": dict(
         summary="Steps of n → n/2 (even) or 3n + 1 (odd) until reaching 1.",
         meaning="The Collatz conjecture says every positive integer reaches 1; it is verified far beyond 2⁶⁰ but unproven.",

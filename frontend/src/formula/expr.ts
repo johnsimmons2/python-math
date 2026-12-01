@@ -190,6 +190,23 @@ export function compile(src: string, opts: { vars: string[]; knownProps?: Set<st
     next();
   };
 
+  const expr = (): Node => or();
+  const ifExpr = (start: number): Node => {
+    const c = expr();
+    if (!isWord("then")) throw new FormulaError("expected 'then'", peek().pos);
+    next();
+    const a = expr();
+    if (!isWord("else")) throw new FormulaError("expected 'else'", peek().pos);
+    next();
+    const b = expr();
+    const text = src.slice(start, toks[p - 1].end).trim();
+    return (e) => {
+      const cond = c(e);
+      const v = cond ? a(e) : b(e);
+      if (tracing) tracing.push({ kind: "arith", text, value: v, detail: `condition is ${cond ? "true" : "false"} → ${show(v)}` });
+      return v;
+    };
+  };
   const or = (): Node => {
     let l = and();
     while (isWord("or") || isOp("|")) {
@@ -324,11 +341,12 @@ export function compile(src: string, opts: { vars: string[]; knownProps?: Set<st
       return () => v;
     }
     if (tk.t === "op" && tk.v === "(") {
-      const e = or();
+      const e = expr();
       expect(")");
       return e;
     }
     if (tk.t === "name") {
+      if (tk.v === "if") return ifExpr(tk.pos); // if c then a else b (the else branch extends to the end)
       if (tk.v === "true" || tk.v === "false") {
         const v = tk.v === "true";
         return () => v;
@@ -339,10 +357,10 @@ export function compile(src: string, opts: { vars: string[]; knownProps?: Set<st
         next();
         const args: Node[] = [];
         if (!isOp(")")) {
-          args.push(or());
+          args.push(expr());
           while (isOp(",")) {
             next();
-            args.push(or());
+            args.push(expr());
           }
         }
         expect(")");
@@ -379,7 +397,7 @@ export function compile(src: string, opts: { vars: string[]; knownProps?: Set<st
   };
 
   if (!src.trim()) throw new FormulaError("empty formula", 0);
-  const fn = or();
+  const fn = expr();
   if (peek().t !== "eof") throw new FormulaError(`unexpected '${peek().v}'`, peek().pos);
   return { fn, props, vars };
 }

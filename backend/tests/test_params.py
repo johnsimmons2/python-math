@@ -159,7 +159,8 @@ def test_setting_backed_default_changes_the_ref():
 def test_blame_tables():
     refs = ["euler_phi", "mod(m=4)", "mod(m=5)", "num_digits", "divisors"]
     table = REGISTRY.instance_index("integer", refs)
-    assert table[: len(REGISTRY.prop_names("integer"))] == REGISTRY.prop_names("integer")
+    builtins = [n for n, p in REGISTRY.props["integer"].items() if p.kind == "builtin"]
+    assert table[: len(builtins)] == builtins
     assert table[-2:] == ["mod(m=4)", "mod(m=5)"]
     # a hung instance only takes itself down
     assert REGISTRY.blamed_refs("integer", "mod(m=5)", refs) == {"mod(m=5)"}

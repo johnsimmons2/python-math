@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState, type MouseEvent } from "react";
 import { api, type CollectionSpec } from "../api/client";
 import { useApp } from "../api/live";
+import { useTabProps } from "../api/props";
 import type { Item } from "../api/wire";
+import { MetricsBar } from "../components/MetricsBar";
 import { RulesEditor } from "../components/RulesEditor";
 import { PropHover } from "../components/PropLabel";
 import { viewsFor } from "../views";
@@ -16,7 +18,6 @@ const PAGE_SIZES = [100, 500, 2000, 10000];
 export function CollectionPanel() {
   const { tabId, params: state, update } = useTab();
   const cls = state.spec.cls ?? "integer";
-  const meta = useApp((s) => s.meta);
   const hover = useApp((s) => s.hover);
   const [data, setData] = useState<{ length: number; offset: number; items: Item[] } | null>(null);
   const [loading, setLoading] = useState(false);
@@ -41,7 +42,7 @@ export function CollectionPanel() {
     };
   }, [specKey, state.page, state.pageSize]);
 
-  const propMeta = meta?.props[cls] ?? [];
+  const propMeta = useTabProps(cls, tabId); // global properties + this tab's formulas
   const metaByName = useMemo(() => Object.fromEntries(propMeta.map((m) => [m.ref, m])), [propMeta]);
   const views = viewsFor("list", cls);
   const view = views.find((v) => v.id === state.view) ?? views[0];
@@ -212,6 +213,7 @@ export function CollectionPanel() {
           </button>
         </div>
       )}
+      {view.id !== "stats" && <MetricsBar />}
       <div className="view-body">
         {error && <div className="error-box">{error}</div>}
         {loading && !data && (

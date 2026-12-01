@@ -148,7 +148,14 @@ export type PropMeta = {
   scope: string;
   kind: string;
   hash: string;
+  display?: string;
+  source?: string | null;
+  trajectory?: { sequence: string; param: string; label: string } | null; // iterated process: its steps as a sequence
 };
+
+export type FormulaIn = { cls?: string; display: string; source: string; kind: "formula" | "python"; scope: string; label?: string; result_type?: string; ids?: string[] };
+export type Metric = { id: string; label: string; agg: "count" | "share" | "sum" | "mean" | "min" | "max"; expr?: string; where?: string };
+export type MetricResult = { id: string; value: Wire; count: number; note: string | null };
 
 export type SequenceMeta = {
   name: string;
@@ -202,6 +209,14 @@ export const api = {
   oeisStatus: () => req<OeisStatus>("GET", "/api/oeis/status"),
   oeisInstall: (rebuildOnly = false) => req<{ job: JobInfo }>("POST", "/api/oeis/install", { rebuild_only: rebuildOnly }),
   oeisMatch: (spec: CollectionSpec, owner?: string, limit = 10_000) => req<OeisMatch>("POST", "/api/oeis/match", { spec, owner, limit }),
+  formulaPreview: (f: FormulaIn) =>
+    req<{ values: Record<string, Wire>; result_type: string; deps: Record<string, string> }>("POST", "/api/formulas/preview", f),
+  formulaCreate: (f: FormulaIn) => req<PropMeta>("POST", "/api/formulas", f),
+  formulaUpdate: (name: string, f: FormulaIn) => req<PropMeta>("PUT", `/api/formulas/${encodeURIComponent(name)}`, f),
+  formulaDelete: (name: string) => req("DELETE", `/api/formulas/${encodeURIComponent(name)}`),
+  formulaPromote: (name: string, display?: string) => req<PropMeta>("POST", `/api/formulas/${encodeURIComponent(name)}/promote`, { display }),
+  metrics: (spec: CollectionSpec, metrics: Metric[], scope: string, owner?: string, sample = 10_000) =>
+    req<{ length: number; scanned: number; sampled: boolean; failed: number; results: MetricResult[] }>("POST", "/api/collections/metrics", { spec, metrics, scope, owner, sample }),
   stats: (body: { spec: CollectionSpec; props?: string[] | null; scope: "page" | "all"; offset?: number; limit?: number; sample?: number; owner?: string }) =>
     req<Stats>("POST", "/api/collections/stats", body),
   window: (spec: CollectionSpec, offset: number, limit: number, owner?: string) =>

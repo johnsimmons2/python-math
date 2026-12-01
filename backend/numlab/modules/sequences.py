@@ -91,3 +91,72 @@ sequence(
         generate=_collatz,
     )
 )
+
+
+def _chain(params, step, stop, limit=100_000):
+    n = int(params.get("start") or 0)
+    out = [n]
+    seen = {n}
+    t = Ticker(64)
+    while not stop(n):
+        n = step(n)
+        out.append(n)
+        t()
+        if n in seen:  # a cycle (aliquot: perfect/amicable/sociable numbers)
+            break
+        seen.add(n)
+        if len(out) > limit:
+            raise GuardError(f"more than {limit:,} steps")
+    return out
+
+
+def _digit_sum(n):
+    s = gmpy2.digits(abs(n))
+    return sum(d * s.count(str(d)) for d in range(1, 10))
+
+
+def _phi(n):
+    import flint
+
+    out = 1
+    for q, e in flint.fmpz(n).factor():
+        q, e = int(q), int(e)
+        out *= q ** (e - 1) * (q - 1)
+    return out
+
+
+def _aliquot(n):
+    import flint
+
+    if n <= 1:
+        return 0
+    s = 1
+    for q, e in flint.fmpz(n).factor():
+        q, e = int(q), int(e)
+        s *= (q ** (e + 1) - 1) // (q - 1)
+    return s - n
+
+
+def _positive_start(params):
+    if int(params.get("start") or 0) < 1:
+        raise GuardError("start must be a positive integer")
+
+
+sequence(SequenceDef(
+    name="digit_sum_chain", label="Digit-sum chain", cls="integer",
+    description="n, its digit sum, that number's digit sum, … down to one digit (the digital root)",
+    params=[SequenceParam("start", "Start", "int", 99999)],
+    generate=lambda p, ctx=None: (_positive_start(p), _chain(p, _digit_sum, lambda n: n < 10))[1],
+))
+sequence(SequenceDef(
+    name="totient_chain", label="Totient chain", cls="integer",
+    description="n, φ(n), φ(φ(n)), … down to 1",
+    params=[SequenceParam("start", "Start", "int", 1000)],
+    generate=lambda p, ctx=None: (_positive_start(p), _chain(p, _phi, lambda n: n == 1))[1],
+))
+sequence(SequenceDef(
+    name="aliquot", label="Aliquot sequence", cls="integer",
+    description="n, s(n), s(s(n)), … where s is the sum of proper divisors; stops at 0 or when it repeats (perfect, amicable, sociable). Some starts (e.g. 276) grow for a very long time; the watchdog stops runaway ones.",
+    params=[SequenceParam("start", "Start", "int", 220)],
+    generate=lambda p, ctx=None: (_positive_start(p), _chain(p, _aliquot, lambda n: n == 0, limit=2000))[1],
+))

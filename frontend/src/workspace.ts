@@ -1,6 +1,6 @@
 // Holds the dockview API and helpers to open panels; persists the layout to the backend.
 import type { DockviewApi } from "dockview-react";
-import { api, type CollectionSpec } from "./api/client";
+import { api, type CollectionSpec, type Metric } from "./api/client";
 import type { Item } from "./api/wire";
 import { shortText } from "./api/wire";
 import type { Rule } from "./views/rules";
@@ -59,6 +59,8 @@ export type CollectionParams = {
   tileLayout?: "grid" | "row";
   statsScope?: { scope: "page" | "all"; sample: number };
   graph?: Partial<GraphSettings>;
+  tableCols?: string[]; // table view columns (property names)
+  metrics?: Metric[]; // tab metrics shown under the toolbar
   inner?: any; // serialized inner dock layout (list view + inspector sub-tabs)
 };
 
@@ -96,6 +98,7 @@ export function openCollection(spec: CollectionSpec, title: string, replacePanel
 
 // Each collection tab hosts its own inner dock (the list view + its inspector sub-tabs).
 const innerDocks = new Map<string, DockviewApi>();
+if (import.meta.env.DEV) (window as any).__inner = innerDocks; // debugging aid in dev builds only
 export function registerInnerDock(tabId: string, api: DockviewApi | null) {
   if (api) innerDocks.set(tabId, api);
   else innerDocks.delete(tabId);

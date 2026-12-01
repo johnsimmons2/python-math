@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { requestValues, useApp, useValuesVersion, values } from "../../api/live";
+import { requestValues, useValuesVersion, values } from "../../api/live";
 import { useSetting, useSettings } from "../../api/settings";
 import { isBig, shortText, toBigInt, type Wire } from "../../api/wire";
 import { explain, show, toVal, type Compiled, type Obj } from "../../formula/expr";
 import { useTab } from "../../panels/tabContext";
+import { displayOf, useTabProps } from "../../api/props";
 import type { ViewProps } from "..";
 import type { Row } from "../rules";
 import { compileRule, computeEdges, type EdgeResult, type EdgeRule } from "./edges";
 import { EdgeRulesEditor } from "./EdgeRulesEditor";
-import { layoutGraph } from "./layout";
+import { layoutGraph, type LayoutMode } from "./layout";
 import { countCrossings, useForceLayout } from "./physics";
 import { publishSnapshot, setHighlight, useGraphHighlight } from "./graphStore";
 import { openInnerPanel } from "../../workspace";
@@ -19,10 +20,11 @@ export type GraphSettings = {
   rowWidth: number;
   rules: EdgeRule[];
   pins: Record<string, [number, number]>; // nodes the user dragged: object id -> world position
+  layout: LayoutMode; // base layout (auto picks path / flow / value)
   physics: boolean; // live force layout
   order: number; // 0 = free physics, 1 = strict value-ordered rows
 };
-const DEFAULTS: GraphSettings = { maxNodes: 150, descending: false, rowWidth: 0, rules: [], pins: {}, physics: true, order: 0.5 };
+const DEFAULTS: GraphSettings = { maxNodes: 150, descending: false, rowWidth: 0, rules: [], pins: {}, layout: "auto", physics: true, order: 0.5 };
 const NODE_LIMITS = [50, 150, 300, 600, 1000, 2000];
 const ROW_WIDTHS = [0, 1, 2, 5, 10, 20, 50];
 
@@ -48,11 +50,13 @@ export function GraphView({ cls, rows, selectedId, onSelect }: ViewProps) {
   const { tabId, params, update } = useTab();
   const settings: GraphSettings = { ...DEFAULTS, maxNodes: useSetting("display.graph_node_limit", DEFAULTS.maxNodes), ...(params.graph ?? {}) };
   const setSettings = (patch: Partial<GraphSettings>) => update({ graph: { ...settings, ...patch } });
-  const meta = useApp((s) => s.meta);
-  const refOf = useMemo(() => new Map((meta?.props[cls] ?? []).map((m) => [m.name, m.ref])), [meta, cls]);
-  const keyOf = (p: string) => refOf.get(p) ?? p; // a bare name in a formula is the default instance
+  const tabProps = useTabProps(cls, tabId);
+  // connection formulas use the names you see (A.mod4); map them to value keys: the internal name
+  // of a tab formula, or the default instance of a parameterized property
+  const refOf = useMemo(() => new Map(tabProps.map((m) => [displayOf(m), m.ref])), [tabProps]);
+  const keyOf = (p: string) => refOf.get(p) ?? p;
   const epoch = useSettings((s) => s.epoch);
-  const known = useMemo(() => new Set((meta?.props[cls] ?? []).map((m) => m.name)), [meta, cls]);
+  const known = useMemo(() => new Set(refOf.keys()), [refOf]);
   useValuesVersion();
   const uid = useId().replace(/:/g, "");
 
@@ -152,8 +156,8 @@ export function GraphView({ cls, rows, selectedId, onSelect }: ViewProps) {
   const labels = useMemo(() => nodes.map((r) => shortText(r.item.v, 10)), [nodes]);
   const labelChars = Math.min(12, Math.max(1, ...labels.map((l) => l.length)));
   const layout = useMemo(
-    () => layoutGraph(nodes.length, edges, { rowWidth: settings.rowWidth, descending: settings.descending, labelChars }),
-    [nodes.length, edges, settings.rowWidth, settings.descending, labelChars],
+    () => layoutGraph(nodes.length, edges, { rowWidth: settings.rowWidth, descending: settings.descending, labelChars, mode: settings.layout }),
+    [nodes.length, edges, settings.rowWidth, settings.descending, labelChars, settings.layout],
   );
 
   const [dragPos, setDragPos] = useState<{ i: number; x: number; y: number } | null>(null);
@@ -162,7 +166,7 @@ export function GraphView({ cls, rows, selectedId, onSelect }: ViewProps) {
   // live physics (default) or the static layered layout
   const userView = useRef(false); // set once the user pans / zooms / rotates; stops auto-fit
   const fitRef = useRef<(p?: { x: Float64Array; y: Float64Array }) => void>(() => {});
-  const physicsKey = JSON.stringify([idsKey, result?.key ?? "", edges.length, settings.descending, settings.rowWidth, labelChars]);
+  const physicsKey = JSON.stringify([idsKey, result?.key ?? "", edges.length, settings.descending, settings.rowWidth, labelChars, settings.layout]);
   useEffect(() => {
     userView.current = false;
   }, [physicsKey]);
@@ -484,6 +488,16 @@ export function GraphView({ cls, rows, selectedId, onSelect }: ViewProps) {
               ? `computing connections ${Math.round(progress * 100)}%`
               : `${edges.length.toLocaleString()} connection${edges.length === 1 ? "" : "s"}`}
         </span>
+        <label className="inline" title="base layout: follow arrows suits trees/flows, path snake suits chains like trajectories">
+          layout
+          <select value={settings.layout ?? "auto"} onChange={(e) => setSettings({ layout: e.target.value as LayoutMode })}>
+            <option value="auto">auto ({layout.mode})</option>
+            <option value="value">value rows</option>
+            <option value="flow">follow arrows</option>
+            <option value="path">path snake</option>
+            <option value="circle">circle</option>
+          </select>
+        </label>
         <label className="inline" title="live force layout: connected nodes pull together, everything repels, nothing overlaps">
           <input type="checkbox" checked={settings.physics !== false} onChange={(e) => setSettings({ physics: e.target.checked })} />
           physics

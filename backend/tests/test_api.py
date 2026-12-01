@@ -227,3 +227,73 @@ def test_oeis_api(client):
     w = client.post("/api/collections/window", json={"spec": d["spec"], "limit": 6}).json()
     assert [i["v"] for i in w["items"]] == [0, 1, 1, 2, 3, 5]
     assert client.get("/api/oeis/seq/A999999").status_code == 404
+
+
+def test_formula_lifecycle(client):
+    T1, T2 = "tab:t1", "tab:t2"
+    # preview infers the type and evaluates on sample objects
+    pv = client.post("/api/formulas/preview", json={"display": "mod4", "source": "x mod 4", "scope": T1, "ids": ["97", "12"]}).json()
+    assert pv["values"] == {"97": 1, "12": 0} and pv["result_type"] == "int"
+    m = client.post("/api/formulas", json={"display": "mod4", "source": "x mod 4", "scope": T1}).json()
+    assert m["name"] == "mod4@t1" and m["display"] == "mod4" and m["group"] == "Tab formulas"
+    m2 = client.post("/api/formulas", json={"display": "plus1", "source": "x.mod4 + 1", "scope": T1}).json()
+    assert "mod4@t1" in m2["deps"]
+    # other tabs can't see tab formulas
+    r = client.post("/api/formulas/preview", json={"display": "z", "source": "x.mod4", "scope": T2, "ids": ["5"]})
+    assert r.status_code == 422 and "unknown property" in r.json()["error"]
+    vals = poll_values(client, ["97", "12"], ["mod4@t1", "plus1@t1"])
+    assert vals["97"] == {"mod4@t1": 1, "plus1@t1": 2}
+    # can't delete while used; cycles are rejected
+    assert client.delete("/api/formulas/mod4@t1").status_code == 422
+    r = client.put("/api/formulas/mod4@t1", json={"display": "mod4", "source": "x.plus1 mod 4", "scope": T1})
+    assert r.status_code == 422 and "cycle" in r.json()["error"]
+    # Apply all: becomes global, keeps its cached values, dependents are retargeted
+    g = client.post("/api/formulas/mod4@t1/promote").json()
+    assert g["name"] == "mod4" and g["scope"] == "global" and g["hash"] == m["hash"]
+    r = client.post("/api/values", json={"ids": ["97"], "props": ["mod4"]}).json()
+    assert r["pending"] == 0 and r["values"]["97"]["mod4"] == 1  # served from cache, nothing recomputed
+    plus1 = next(f for f in client.get("/api/formulas").json()["formulas"] if f["name"] == "plus1@t1")
+    assert plus1["deps_map"] == {"mod4": "mod4"}  # retargeted to the global formula
+    # a global formula is visible from any tab
+    assert client.post("/api/formulas/preview", json={"display": "z", "source": "x.mod4", "scope": T2, "ids": ["7"]}).json()["values"]["7"] == 3
+    # formulas work in filters
+    spec = {"kind": "filter", "base": {"kind": "sequence", "name": "primes", "params": {"upto": 100}}, "where": [{"prop": "mod4", "op": "eq", "value": 1}]}
+    assert client.post("/api/collections/describe", json={"spec": spec}).json()["length"] == 11
+
+
+def test_python_cells_and_metrics(client):
+    pv = client.post("/api/formulas/preview", json={"display": "py", "kind": "python", "source": "x * 2 + p.digit_sum", "scope": "tab:t3", "ids": ["12"]}).json()
+    assert pv["values"]["12"] == 27
+    body = "s = 0\nfor d in p.divisors:\n    s += d * d\nreturn s"
+    pv = client.post("/api/formulas/preview", json={"display": "py2", "kind": "python", "source": body, "scope": "tab:t3", "ids": ["6"]}).json()
+    assert pv["values"]["6"] == 1 + 4 + 9 + 36
+    bad = client.post("/api/formulas/preview", json={"display": "py3", "kind": "python", "source": "1/0", "scope": "tab:t3", "ids": ["6"]}).json()
+    assert bad["values"]["6"]["$error"].startswith("ZeroDivisionError")
+    spec = {"kind": "sequence", "name": "primes", "params": {"upto": 1000}}
+    r = client.post("/api/collections/metrics", json={"spec": spec, "scope": "tab:t3", "metrics": [
+        {"id": "n", "agg": "count"},
+        {"id": "q", "agg": "share", "where": "x mod 4 == 1"},
+        {"id": "ds", "agg": "mean", "expr": "x.digit_sum"},
+        {"id": "mx", "agg": "max", "expr": "x.collatz_steps", "where": "x < 100"},
+    ]}).json()
+    res = {m["id"]: m["value"] for m in r["results"]}
+    assert res["n"] == 168 and abs(res["q"] - 80 / 168) < 1e-9 and res["mx"] == 118 and r["scanned"] == 168
+    assert client.post("/api/collections/metrics", json={"spec": spec, "metrics": [{"id": "s", "agg": "sum"}]}).status_code == 422
+
+
+def test_trajectories(client):
+    meta = {p["name"]: p for p in client.get("/api/meta").json()["props"]["integer"]}
+    assert meta["collatz_steps"]["trajectory"]["sequence"] == "collatz"
+    assert meta["digital_root"]["trajectory"]["sequence"] == "digit_sum_chain"
+    vals = poll_values(client, ["44", "1000"], ["collatz_steps", "totient_iterations"])
+    assert vals["44"]["collatz_steps"] == 16 and vals["1000"]["totient_iterations"] == 9  # 1000→400→160→64→32→16→8→4→2→1
+    def items(name, start):
+        spec = {"kind": "sequence", "name": name, "params": {"start": start}}
+        return [i["v"] for i in client.post("/api/collections/window", json={"spec": spec, "limit": 200}).json()["items"]]
+    c = items("collatz", 44)
+    assert c[:4] == [44, 22, 11, 34] and c[-1] == 1 and len(c) == 17  # 16 steps
+    assert items("digit_sum_chain", 99999) == [99999, 45, 9]
+    t = items("totient_chain", 1000)
+    assert t[0] == 1000 and t[1] == 400 and t[-1] == 1 and len(t) == 10
+    assert items("aliquot", 220) == [220, 284, 220]  # amicable pair: stops when it repeats
+    assert items("aliquot", 12) == [12, 16, 15, 9, 4, 3, 1, 0]

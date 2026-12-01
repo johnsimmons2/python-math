@@ -206,9 +206,14 @@ class PropDef:
     group: str = "General"
     description: str = ""
     version: int = 1
-    scope: str = "global"
-    kind: str = "builtin"
+    scope: str = "global"  # "global" or "tab:<tab id>"
+    kind: str = "builtin"  # builtin | formula | python
     hash: str = ""
+    source: str | None = None  # formula / python source for user-defined properties
+    # for measures of an iterated process: the sequence that lists the steps, e.g.
+    # {"sequence": "collatz", "param": "start", "label": "Collatz trajectory"}
+    trajectory: dict | None = None
+    display: str | None = None  # user-facing name (internal name may carry an @tab suffix)
     params: tuple[Param, ...] = ()
     # properties this one computes dynamically via r.get(name, **params); part of the version hash
     uses: tuple[str, ...] = ()
@@ -249,6 +254,9 @@ class PropDef:
             "scope": self.scope,
             "kind": self.kind,
             "hash": self.hash,
+            "display": self.display or self.name,
+            "source": self.source,
+            "trajectory": self.trajectory,
         }
 
 
@@ -322,6 +330,10 @@ class Registry:
         if p.cls not in self.classes:
             raise KeyError(f"unknown object class {p.cls!r}")
         self.props[p.cls][p.name] = p
+        self._finalized = False
+
+    def remove_prop(self, cls: str, name: str):
+        self.props.get(cls, {}).pop(name, None)
         self._finalized = False
 
     def prop(self, cls: str, name: str) -> PropDef:
@@ -406,9 +418,11 @@ class Registry:
         return self.parse_ref(cls, ref).ref
 
     def instance_index(self, cls: str, refs) -> list[str]:
-        """Marker table shared by a compute job and the API: every property name, then the
-        parameterized refs of the job in sorted order. A watchdog marker is an index into it."""
-        names = self.prop_names(cls)
+        """Marker table shared by a compute job and the API: every built-in property name, then
+        the job's other refs (parameterized instances and formulas) in sorted order. Formulas are
+        not listed by default because workers only know the ones their jobs needed. A watchdog
+        marker is an index into this table."""
+        names = [n for n, p in self.props[cls].items() if p.kind == "builtin"]
         known = set(names)
         return names + sorted({r for r in refs if r not in known})
 
@@ -454,12 +468,17 @@ class Registry:
                 if name in stack:
                     raise ValueError(f"dependency cycle: {' -> '.join(stack + (name,))}")
                 p = props[name]
-                try:
-                    src = textwrap.dedent(inspect.getsource(p.func))
-                except (OSError, TypeError):
-                    src = repr(p.func)
                 dep_h = "".join(h(d, stack + (name,)) for d in sorted(p.deps + p.uses))
-                digest = hashlib.sha256(f"{cls}|{name}|{p.version}|{src}|{dep_h}".encode()).hexdigest()[:24]
+                if p.kind != "builtin":
+                    # user-defined: identity is the source + what it reads, NOT its name or scope,
+                    # so promoting a tab formula to global ("Apply all") reuses cached values
+                    digest = hashlib.sha256(f"{cls}|{p.kind}|{p.source}|{dep_h}".encode()).hexdigest()[:24]
+                else:
+                    try:
+                        src = textwrap.dedent(inspect.getsource(p.func))
+                    except (OSError, TypeError):
+                        src = repr(p.func)
+                    digest = hashlib.sha256(f"{cls}|{name}|{p.version}|{src}|{dep_h}".encode()).hexdigest()[:24]
                 done[name] = digest
                 p.hash = digest
                 return digest
@@ -508,6 +527,7 @@ def prop(
     version: int = 1,
     params: list[Param] | tuple[Param, ...] = (),
     uses: list | tuple = (),
+    trajectory: dict | None = None,
 ):
     assert cost in COSTS, cost
     assert result_type in RESULT_TYPES, result_type
@@ -527,6 +547,7 @@ def prop(
                 version=version,
                 params=tuple(params),
                 uses=tuple(u if isinstance(u, str) else u[0] for u in uses),
+                trajectory=trajectory,
             )
         )
         return fn
@@ -619,7 +640,7 @@ class _DepError(Exception):
 def _split_ref(ref: str) -> tuple[str, list[str]]:
     """'mod(m=4)' -> ('mod', ['m=4']); arguments split on top-level commas."""
     ref = ref.strip()
-    m = re.match(r"([a-zA-Z_]\w*)\s*(\(.*\))?\s*$", ref, re.S)
+    m = re.match(r"([a-zA-Z_]\w*(?:@[\w\-]+)?)\s*(\(.*\))?\s*$", ref, re.S)  # name@tab = tab formula
     if not m:
         raise RefError(f"bad property reference {ref[:60]!r}")
     name, body = m.group(1), m.group(2)

@@ -66,11 +66,19 @@ Name: **numlab**. The original `uni` code lives in `legacy/` and was ported into
   - Cycles are pulled together, and the "value order" slider sets how strongly nodes keep their value rows.
   - Dragging runs the live simulation.
   - Hovering a connection colours its A node red and its B node green.
+- **Phase 2: formulas (done 2026-11-25):**
+  - **Engine.** User-defined properties are math formulas (`core/formula.py`: Lark grammar compiled to closures, exact integers, `x.prop`, any property usable as a function on another number) or Python cells. Python cells run only in workers, under the watchdog.
+  - **Scope.** A formula belongs to its tab (internal name `name@tab`) until **Apply all** promotes it to global. Version hashes exclude name and scope, so promoting reuses every cached value. Dependent formulas are retargeted, deletion is blocked while something uses it, and cycles are rejected.
+  - **Workers.** Jobs carry the definitions of any formula properties they need, so new formulas work without restarting anything.
+  - **UI.** The inspector has **+ formula** (live preview, inferred type), plus Edit / Apply all / delete for formulas. There is a **Table** view with a column picker, sorting and "+ formula column".
+  - **Tab metrics** sit under the toolbar: count, share, sum, mean, min or max of a formula over the set, with an optional condition.
+  - Tab references to properties are fixed up automatically when a formula is promoted.
+- **OEIS data is installed**: 401,974 sequences. `tests/test_oeis_real.py` checks the ranking against the real data and skips when it isn't installed.
 - **Layout safety:**
   - Every panel has an error boundary.
   - Autosave pauses after any uncaught error.
   - The backend keeps up to 200 earlier layouts, at most one snapshot per 30 s. They are restorable from ⚙ → Layout history.
-- **Tests:** `backend/tests`, 31 tests. They cover the watchdog kill, timeout blame, caching, sieve correctness and known values from number theory.
+- **Tests:** `backend/tests`, 40 tests (33 plus 7 that need the real OEIS data). They cover the watchdog kill, timeout blame, caching, sieve correctness and known values from number theory.
 
 ---
 

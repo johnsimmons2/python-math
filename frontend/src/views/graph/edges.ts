@@ -21,6 +21,8 @@ export const EDGE_TEMPLATES: Omit<EdgeRule, "id" | "enabled" | "color">[] = [
   { name: "Divides", formula: "A != B and B mod A == 0", direction: "directed", perNode: 0 },
   { name: "Differ by 2", formula: "B - A == 2", direction: "undirected", perNode: 0 },
   { name: "Next in list", formula: "B.index == A.index + 1", direction: "directed", perNode: 0 },
+  { name: "Collatz step", formula: "B == if A mod 2 == 0 then A // 2 else 3 * A + 1", direction: "directed", perNode: 0 },
+  { name: "Digit sum step", formula: "B == A.digit_sum and A != B", direction: "directed", perNode: 0 },
   { name: "Share a factor", formula: "A < B and gcd(A, B) > 1", direction: "undirected", perNode: 2 },
   { name: "Same digital root", formula: "A.digital_root == B.digital_root", direction: "undirected", perNode: 2 },
   { name: "Next prime", formula: "A.next_prime == B", direction: "directed", perNode: 0 },
