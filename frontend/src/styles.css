@@ -204,9 +204,12 @@ label.inline { display: flex; gap: 6px; align-items: center; color: var(--muted)
 .pop-anchor { position: relative; }
 .rules-pop, .props-pop {
   position: absolute; top: calc(100% + 6px); left: 0; z-index: 40; background: var(--panel); border: 1px solid var(--line);
-  border-radius: 8px; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+  border-radius: 8px; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5); overflow: auto; box-sizing: border-box;
 }
 .rules-pop { width: min(720px, 90vw); }
+.rules-pop select, .rules-pop input { max-width: 100%; }
+.rules-pop .drawer-head, .rules-foot { flex-wrap: wrap; }
+.rules-pop .rule-line label.inline { flex-wrap: wrap; }
 .rules-list { padding: 8px 12px; display: flex; flex-direction: column; gap: 8px; max-height: 55vh; overflow: auto; }
 .rule { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; display: flex; flex-direction: column; gap: 6px; }
 .rule.off { opacity: 0.5; }
@@ -330,7 +333,7 @@ label.inline { display: flex; gap: 6px; align-items: center; color: var(--muted)
 .gnode.dim { opacity: 0.25; }
 .gnode.faded { opacity: 0.3; }
 .edge-rules { width: min(860px, 94vw); }
-.edge-rules .formula { flex: 1; font-family: var(--mono); min-width: 260px; }
+.edge-rules .formula { flex: 1; font-family: var(--mono); min-width: min(260px, 100%); }
 .edge-rules .rule-name { width: 150px; }
 .edge-rules .swatch { width: 26px; height: 22px; padding: 0; border: none; background: none; }
 .formula-help { padding: 6px 12px 10px; border-top: 1px solid var(--line); line-height: 1.6; }

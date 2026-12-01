@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { Popover } from "./Popover";
 import type { PropMeta } from "../api/client";
 import { AddInstance } from "./InstanceEditor";
 import { needsValue, newRule, OP_LABELS, opsFor, parseValueText, RULE_COLORS, ruleValid, type Rule, type RuleStyle } from "../views/rules";
@@ -45,13 +45,6 @@ export function RulesEditor({
   onClose: () => void;
 }) {
   const byName = Object.fromEntries(meta.map((m) => [m.ref, m]));
-  // keep the popover inside the viewport
-  const box = useRef<HTMLDivElement>(null);
-  const [shift, setShift] = useState(0);
-  useLayoutEffect(() => {
-    const r = box.current?.getBoundingClientRect();
-    if (r) setShift(Math.min(0, window.innerWidth - 8 - (r.right - shift)));
-  });
   const set = (i: number, r: Rule) => onChange(rules.map((x, j) => (j === i ? r : x)));
   const move = (i: number, d: number) => {
     const j = i + d;
@@ -62,7 +55,7 @@ export function RulesEditor({
   };
 
   return (
-    <div className="rules-pop" ref={box} style={{ left: shift }} onClick={(e) => e.stopPropagation()}>
+    <Popover className="rules-pop">
       <div className="drawer-head">
         <b>Highlight, grey out &amp; hide</b>
         <span className="muted small">&nbsp;· rules apply top to bottom; later styles win</span>
@@ -151,6 +144,6 @@ export function RulesEditor({
           </button>
         )}
       </div>
-    </div>
+    </Popover>
   );
 }

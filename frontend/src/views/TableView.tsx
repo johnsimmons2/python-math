@@ -9,6 +9,7 @@ import { useSettings } from "../api/settings";
 import { isError, isFrac, shortText, toBigInt, type Wire } from "../api/wire";
 import { FormulaEditor } from "../components/FormulaEditor";
 import { AddInstance } from "../components/InstanceEditor";
+import { Popover } from "../components/Popover";
 import { ValueView } from "../components/NumberView";
 import { PropHover } from "../components/PropLabel";
 import { useTab } from "../panels/tabContext";
@@ -103,7 +104,7 @@ export function TableView({ cls, rows, selectedId, onSelect }: ViewProps) {
         <div className="pop-anchor">
           <button onClick={() => setPicker(!picker)}>Columns ({cols.length}) ▾</button>
           {picker && (
-            <div className="props-pop" onClick={(e) => e.stopPropagation()}>
+            <Popover className="props-pop">
               <div className="drawer-head">
                 <b>Columns</b>
                 <span className="spacer" />
@@ -125,7 +126,7 @@ export function TableView({ cls, rows, selectedId, onSelect }: ViewProps) {
                 ))}
               </div>
               <AddInstance cls={cls} />
-            </div>
+            </Popover>
           )}
         </div>
         <button className={adding ? "active" : ""} onClick={() => setAdding(!adding)} disabled={!rows.length}>

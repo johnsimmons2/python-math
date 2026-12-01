@@ -4,6 +4,7 @@ import { useApp } from "../api/live";
 import { useTabProps, withRefs } from "../api/props";
 import type { Item } from "../api/wire";
 import { AddInstance } from "../components/InstanceEditor";
+import { Popover } from "../components/Popover";
 import { MetricsBar } from "../components/MetricsBar";
 import { RulesEditor } from "../components/RulesEditor";
 import { PropHover } from "../components/PropLabel";
@@ -124,7 +125,7 @@ export function CollectionPanel() {
                     Tile properties{tileProps.length ? ` (${tileProps.length})` : ""} ▾
                   </button>
                   {popover === "tileProps" && (
-                    <div className="props-pop" onClick={(e) => e.stopPropagation()}>
+                    <Popover className="props-pop">
                       <div className="drawer-head">
                         <b>Show under each tile</b>
                         <span className="spacer" />
@@ -152,7 +153,7 @@ export function CollectionPanel() {
                         ))}
                       </div>
                       <AddInstance cls={cls} />
-                    </div>
+                    </Popover>
                   )}
                 </div>
               </>

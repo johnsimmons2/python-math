@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { Popover } from "../../components/Popover";
 import { FUNCTION_NAMES } from "../../formula/expr";
 import { EDGE_COLORS, EDGE_TEMPLATES, MAX_EDGES_PER_RULE, type Direction, type EdgeRule } from "./edges";
 
@@ -28,15 +28,9 @@ export function EdgeRulesEditor({
     const t = EDGE_TEMPLATES[k];
     onChange([...rules, { ...t, id: Math.random().toString(36).slice(2, 9), enabled: true, color: EDGE_COLORS[rules.length % EDGE_COLORS.length] }]);
   };
-  const box = useRef<HTMLDivElement>(null);
-  const [shift, setShift] = useState(0);
-  useLayoutEffect(() => {
-    const r = box.current?.getBoundingClientRect();
-    if (r) setShift(Math.min(0, window.innerWidth - 8 - (r.right - shift)));
-  });
 
   return (
-    <div className="rules-pop edge-rules" ref={box} style={{ left: shift }} onClick={(e) => e.stopPropagation()}>
+    <Popover className="rules-pop edge-rules">
       <div className="drawer-head">
         <b>Connection rules</b>
         <span className="muted small">&nbsp;· an edge A→B is drawn when the formula is true for that pair</span>
@@ -109,6 +103,6 @@ export function EdgeRulesEditor({
         <code>A.mod(m=6)</code> one with parameters, <code>A.index</code> its position in the list. Arithmetic is exact (<code>A / B == 3/2</code>). <code>legendre(A, B) == 1</code> and <code>order(2, A) == order(2, B)</code> work on any numbers (order up to 10¹²); <code>digits</code> counts digits and <code>digit_list</code> lists them, in any base. Operators: <code>+ - * / // mod ^ !</code>, <code>== != &lt; &lt;= &gt; &gt;=</code>,{" "}
         <code>and or not</code>. Functions: {FUNCTION_NAMES.join(", ")}.
       </div>
-    </div>
+    </Popover>
   );
 }
