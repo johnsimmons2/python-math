@@ -9,6 +9,9 @@ Math-style, compiled to closures (no eval of user text)::
 * ``x`` is the object; ``x.name`` reads one of its properties (built-in or formula).
 * Any integer property can also be called as a function on another number: ``is_prime(x + 2)``.
 * Parameters go in parentheses: ``x.mod(m=6)``, ``x.mod(6)``, ``mod(x + 1, m=6)``. They must be constants.
+* Functions of two numbers take any expressions: ``mod(x, x.omega)``, ``legendre(a, p)``, ``order(a, n)``,
+  ``v(p, x)``. The graph's connection rules have the same ones (``frontend/src/formula/expr.ts``);
+  ``tests/test_formula_functions.py`` checks that both agree.
 * Arithmetic is exact: ``/`` and decimals such as ``0.5`` give exact fractions; ``//`` floors.
 * Undefined inputs (e.g. a property that is undefined for x) make the result undefined.
 
@@ -28,7 +31,7 @@ import gmpy2
 from lark import Lark, Token
 from lark.exceptions import LarkError
 
-from numlab.core.registry import GuardError, RefError, Resolver, is_error
+from numlab.core.registry import REGISTRY, GuardError, RefError, Resolver, is_error
 
 GRAMMAR = r"""
 ?start: expr
@@ -162,6 +165,58 @@ def _int_arg(v, fn):
     return v
 
 
+def _legendre(a, p):
+    a, p = _int_arg(a, "legendre"), _int_arg(p, "legendre")
+    if p < 3 or not gmpy2.is_prime(p):
+        raise Undefined("legendre(a, p) needs an odd prime p")
+    return int(gmpy2.legendre(a, p))
+
+
+def _order(a, n):
+    from numlab.modules.arith_modular import order_mod
+
+    a, n = _int_arg(a, "order"), _int_arg(n, "order")
+    if n < 1 or math.gcd(a, n) != 1:
+        raise Undefined("order(a, n) needs n ≥ 1 and a coprime to n")
+    f = Resolver(REGISTRY, "integer", n).get("factorization")
+    if is_error(f):
+        raise Undefined(f["$error"])
+    return order_mod(a, f)
+
+
+def _v(p, x):
+    """Exponent of the prime p in x; for a fraction, numerator minus denominator."""
+    p, x = _int_arg(p, "v"), _num(x)
+    if p < 2 or not gmpy2.is_prime(p):
+        raise Undefined("v(p, x) needs a prime p")
+    if x == 0 or not isinstance(x, (int, Fraction)):
+        raise Undefined("v(p, x) needs an exact nonzero x")
+    return sum(sign * int(gmpy2.remove(abs(m), p)[1]) for m, sign in ((x.numerator, 1), (x.denominator, -1)))
+
+
+def _digit_list(n, b=10):
+    from numlab.modules.arith_modular import digits_of
+
+    n, b = abs(_int_arg(n, "digit_list")), _int_arg(b, "digit_list")
+    if b < 2:
+        raise Undefined("the base must be at least 2")
+    return digits_of(n, b)
+
+
+def _digit_count(n, b=10):
+    n, b = abs(_int_arg(n, "digits")), _int_arg(b, "digits")
+    if b < 2:
+        raise Undefined("the base must be at least 2")
+    return len(gmpy2.digits(n, b)) if b <= 62 else len(_digit_list(n, b))
+
+
+def _exact_part(v, part):
+    v = _num(v)
+    if not isinstance(v, (int, Fraction)):
+        raise Undefined(f"{part}() needs an exact number")
+    return getattr(v, part)
+
+
 FUNCS = {
     "abs": lambda a: abs(_num(a)),
     "gcd": lambda *a: math.gcd(*(_int_arg(v, "gcd") for v in a)),
@@ -183,9 +238,21 @@ FUNCS = {
     "binomial": lambda n, k: int(gmpy2.comb(_int_arg(n, "binomial"), _int_arg(k, "binomial"))),
     "fib": lambda n: int(gmpy2.fib(_int_arg(n, "fib"))),
     "isprime": lambda n: _int_arg(n, "isprime") > 1 and bool(gmpy2.is_prime(_int_arg(n, "isprime"))),
-    "digits": lambda n, b=10: len(gmpy2.digits(abs(_int_arg(n, "digits")), _int_arg(b, "digits"))),
+    "digits": _digit_count,
+    "digit_list": _digit_list,
+    "mod": _mod,
+    "legendre": _legendre,
+    "order": _order,
+    "v": _v,
+    "numerator": lambda a: _exact_part(a, "numerator"),
+    "denominator": lambda a: _exact_part(a, "denominator"),
     "reverse": lambda n: int(str(abs(_int_arg(n, "reverse")))[::-1]) * (1 if _int_arg(n, "reverse") >= 0 else -1),
 }
+# How many arguments (others are checked when evaluated). A property or formula with one of these
+# names still works as a function: with another number of arguments or name=value parameters it is
+# the property, and a user's own formula always wins.
+ARITY = {"mod": (2, 2), "legendre": (2, 2), "order": (2, 2), "v": (2, 2), "digits": (1, 2), "digit_list": (1, 2),
+         "numerator": (1, 1), "denominator": (1, 1), "isqrt": (1, 1)}
 CONSTS = {"true": True, "false": False, "pi": math.pi, "e": math.e}
 
 
@@ -256,6 +323,21 @@ def compile_formula(source: str, cls: str, registry, resolve_name) -> Compiled:
         calls.append(prop)
         return lambda x, p: _other(registry, cls, inner(x, p), internal, kw)
 
+    def named(nd) -> bool:
+        return (getattr(nd, "data", None) == "compare" and len(nd.children) == 3 and str(nd.children[1]) == "="
+                and getattr(nd.children[0], "data", None) == "name" and str(nd.children[0].children[0]) != "x")
+
+    def is_prop_call(fname, nodes) -> bool:
+        """Whether a name that is both a function and a property means the property here."""
+        if fname not in ARITY:
+            return False
+        try:
+            pd = registry.props[cls][resolve_name(fname)]
+        except (FormulaError, KeyError):
+            return False
+        lo, hi = ARITY[fname]
+        return pd.kind != "builtin" or any(named(nd) for nd in nodes) or not lo <= len(nodes) <= hi
+
     def ev(node):
         if isinstance(node, Token):
             raise FormulaError(f"unexpected {node!r}")
@@ -282,8 +364,11 @@ def compile_formula(source: str, cls: str, registry, resolve_name) -> Compiled:
         if t == "call":
             fname = str(ch[0])
             nodes = [a for a in ch[1:] if a is not None]
-            if fname in FUNCS:
+            if fname in FUNCS and not is_prop_call(fname, nodes):
                 f = FUNCS[fname]
+                lo, hi = ARITY.get(fname, (0, 99))
+                if not lo <= len(nodes) <= hi:
+                    raise FormulaError(f"{fname}() takes {lo if lo == hi else f'{lo} or {hi}'} argument{'' if hi == 1 else 's'}")
                 args = [ev(a) for a in nodes]
                 return lambda x, p, f=f, args=args: f(*(a(x, p) for a in args))
             try:

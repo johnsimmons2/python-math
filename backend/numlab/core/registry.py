@@ -38,7 +38,7 @@ from numlab.core.settings import SettingRef, setting  # noqa: F401  (re-exported
 COSTS = ("trivial", "cheap", "moderate", "expensive")
 RESULT_TYPES = ("int", "bool", "float", "str", "int_list", "factorization", "enum", "rational")
 PARAM_TYPES = ("int", "rational", "str", "enum")
-FORMULA_VERSION = 2  # bump when the meaning of formulas changes (2: exact fractions)
+FORMULA_VERSION = 3  # bump when the meaning of formulas changes (2: exact fractions)
 
 
 class GuardError(Exception):

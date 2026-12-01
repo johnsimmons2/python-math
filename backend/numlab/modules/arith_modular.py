@@ -26,6 +26,19 @@ def _prime_divisors(m: int) -> tuple[int, ...]:
     return out
 
 
+def order_mod(a: int, factors) -> int:
+    """Order of a modulo the number with these [prime, exponent] factors (a coprime to it)."""
+    out = 1
+    for q, e in factors:
+        pe = q**e
+        m = q ** (e - 1) * (q - 1)
+        for s in {q, *_prime_divisors(q - 1)} if q > 2 else (2,):
+            while m % s == 0 and pow(a, m // s, pe) == 1 % pe:
+                m //= s
+        out = math.lcm(out, m)
+    return out
+
+
 # =============================================================================== multiplicative group
 # "expensive": for a prime n this factors n − 1, which can be as hard as factoring any number its size
 @prop("integer", result_type="int", cost="expensive", group=G, label="order of {a} mod n", deps=["factorization"],
@@ -36,15 +49,7 @@ def multiplicative_order(n, r, *, a):
     f = r.factorization
     if math.gcd(a, n) != 1:
         raise GuardError(f"{a} and n share a factor, so no power of {a} is 1 mod n")
-    out = 1
-    for q, e in f:
-        pe = q**e
-        m = q ** (e - 1) * (q - 1)
-        for s in {q, *_prime_divisors(q - 1)} if q > 2 else (2,):
-            while m % s == 0 and pow(a, m // s, pe) == 1 % pe:
-                m //= s
-        out = math.lcm(out, m)
-    return out
+    return order_mod(a, f)
 
 
 @prop("integer", result_type="bool", cost="expensive", group=G, label="full reptend prime (base {base})",
@@ -120,6 +125,14 @@ def _digits_base(n: int, b: int) -> list[int]:
     return out
 
 
+def digits_of(n: int, b: int) -> list[int]:
+    """Digits of n ≥ 0 in base b, within the digit list cap."""
+    cap = DIGIT_LIST_MAX.value
+    if n.bit_length() > cap * math.log2(b) + 1 or n >= b**cap:
+        raise LimitError(f"more than {cap:,} digits; the limit is {cap:,} (Options → Size guards → Digit list cap)")
+    return _digits_base(n, b)
+
+
 BASE = dict(min=2, max=10**100, label="base")
 
 
@@ -127,11 +140,7 @@ BASE = dict(min=2, max=10**100, label="base")
       params=[Param("b", "int", default=2, **BASE)])
 def digits_in_base(n, r, *, b):
     """Digits of |n| in base b, most significant first."""
-    n = abs(n)
-    cap = DIGIT_LIST_MAX.value
-    if n.bit_length() > cap * math.log2(b) + 1 or n >= b**cap:
-        raise LimitError(f"more than {cap:,} digits; the limit is {cap:,} (Options → Size guards → Digit list cap)")
-    return _digits_base(n, b)
+    return digits_of(abs(n), b)
 
 
 @prop("integer", result_type="int", cost="trivial", group=G, label="digit sum in base {b}",

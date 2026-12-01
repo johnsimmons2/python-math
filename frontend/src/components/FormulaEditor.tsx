@@ -6,7 +6,7 @@ import { displayOf } from "../api/props";
 import type { Wire } from "../api/wire";
 import { ValueView } from "./NumberView";
 
-const EXAMPLES = ["x mod 4", "x.padic_valuation(p=3)", "x.digit_sum ^ 2", "if isprime(x + 2) then 1 else 0", "euler_phi(x + 1) / x", "len(x.divisors)", "x.collatz_steps - x.digit_sum"];
+const EXAMPLES = ["x mod 4", "x.padic_valuation(p=3)", "x.digit_sum ^ 2", "if isprime(x + 2) then 1 else 0", "euler_phi(x + 1) / x", "len(x.divisors)", "order(2, x)", "sum(digit_list(x, 7))", "x.collatz_steps - x.digit_sum"];
 
 export function FormulaEditor({
   cls,
@@ -119,7 +119,7 @@ export function FormulaEditor({
         ) : (
           <span className="muted small">
             {kind === "formula"
-              ? "x is the object; x.name reads a property, x.mod(m=6) one with parameters; any property can be called on another number, e.g. is_prime(x + 2)."
+              ? "x is the object; x.name reads a property, x.mod(m=6) one with parameters; any property can be called on another number, e.g. is_prime(x + 2). Functions: mod(a, b), order(a, n), legendre(a, p), v(p, x), isqrt, gcd, lcm, divides, binomial, fib, floor, numerator, denominator, digits (how many), digit_list, sum, len, min, max…"
               : "Python: x is the value, p.name or p.get(\"name\") reads a property; math, gmpy2 and sympy are available."}
           </span>
         )}

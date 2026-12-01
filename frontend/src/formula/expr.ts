@@ -174,7 +174,152 @@ function gcd(a: bigint, b: bigint): bigint {
   return a;
 }
 
+// ------------------------------------------------------------------ number theory (pairs are many: cache)
+const MAX_PRIME_DIGITS = 300; // primality tests of larger numbers are too slow per pair
+const MAX_ORDER = 10n ** 12n; // order(a, n) factors n and φ(n) by trial division
+const MAX_DIGIT_LIST = 20_000;
+const PRIMES = [2n, 3n, 5n, 7n, 11n, 13n, 17n, 19n, 23n, 29n, 31n, 37n, 41n, 43n, 47n, 53n, 59n, 61n, 67n, 71n, 73n, 79n, 83n, 89n];
+
+function powMod(a: bigint, e: bigint, m: bigint): bigint {
+  let r = 1n % m;
+  a = ((a % m) + m) % m;
+  for (; e > 0n; e >>= 1n) {
+    if (e & 1n) r = (r * a) % m;
+    a = (a * a) % m;
+  }
+  return r;
+}
+
+function cached<V>(limit: number, f: (key: string) => V): (key: string) => V {
+  const m = new Map<string, V>();
+  return (k) => {
+    if (m.has(k)) return m.get(k)!;
+    if (m.size >= limit) m.clear();
+    const v = f(k);
+    m.set(k, v);
+    return v;
+  };
+}
+
+/** Miller–Rabin to the first primes: proven below 3.3·10^24, a strong probable-prime test above. */
+const primeTest = cached(100_000, (key): boolean => {
+  const n = BigInt(key);
+  for (const q of PRIMES) if (n % q === 0n) return n === q;
+  let d = n - 1n, s = 0;
+  while (!(d & 1n)) (d >>= 1n), s++;
+  return PRIMES.slice(0, n < 3317044064679887385961981n ? 13 : 24).every((b) => {
+    let x = powMod(b, d, n);
+    for (let i = 0; i < s; i++) {
+      if (x === n - 1n || (i === 0 && x === 1n)) return true;
+      x = (x * x) % n;
+    }
+    return false;
+  });
+});
+function isPrime(n: bigint): boolean | undefined {
+  if (n < 2n) return false;
+  const k = n.toString();
+  return k.length > MAX_PRIME_DIGITS ? undefined : primeTest(k);
+}
+
+function isqrt(n: bigint): bigint | undefined {
+  if (n < 0n) return undefined;
+  if (n < 2n) return n;
+  let x = 1n << BigInt((n.toString(2).length + 1) >> 1); // at least √n
+  for (;;) {
+    const y = (x + n / x) >> 1n;
+    if (y >= x) return x;
+    x = y;
+  }
+}
+
+/** Jacobi symbol (a/n), n odd and positive. */
+function jacobi(a: bigint, n: bigint): bigint {
+  a = ((a % n) + n) % n;
+  let r = 1n;
+  while (a) {
+    while (!(a & 1n)) {
+      a >>= 1n;
+      if (n % 8n === 3n || n % 8n === 5n) r = -r;
+    }
+    [a, n] = [n, a];
+    if (a % 4n === 3n && n % 4n === 3n) r = -r;
+    a %= n;
+  }
+  return n === 1n ? r : 0n;
+}
+
+function primeFactors(n: number): number[] {
+  const out: number[] = [];
+  for (let q = 2; q * q <= n; q += q === 2 ? 1 : 2)
+    if (n % q === 0) {
+      out.push(q);
+      while (n % q === 0) n /= q;
+    }
+  if (n > 1) out.push(n);
+  return out;
+}
+/** φ(n) and the primes dividing it, for n ≤ 10^12. */
+const totient = cached(20_000, (key) => {
+  const n = Number(key);
+  const phi = primeFactors(n).reduce((f, q) => (f / q) * (q - 1), n);
+  return { phi: BigInt(phi), primes: primeFactors(phi).map(BigInt) };
+});
+function order(a: bigint, n: bigint): bigint | undefined {
+  if (n < 1n || n > MAX_ORDER || gcd(a, n) !== 1n) return undefined;
+  if (n === 1n) return 1n;
+  const t = totient(n.toString());
+  let m = t.phi;
+  for (const q of t.primes) while (m % q === 0n && powMod(a, m / q, n) === 1n) m /= q;
+  return m;
+}
+
+function valuation(p: bigint, x: bigint): bigint {
+  let k = 0n;
+  while (x % p === 0n) (x /= p), k++;
+  return k;
+}
+
+function digitList(n: bigint, b: bigint): bigint[] | undefined {
+  if (n < 0n) n = -n;
+  if (b === 10n) {
+    const s = n.toString();
+    return s.length > MAX_DIGIT_LIST ? undefined : [...s].map(BigInt);
+  }
+  const out: bigint[] = [];
+  do {
+    if (out.length >= MAX_DIGIT_LIST) return undefined;
+    out.push(n % b);
+    n /= b;
+  } while (n > 0n);
+  return out.reverse();
+}
+const base = (b: Val): bigint | undefined => (b === undefined ? 10n : isInt(b) && b >= 2n ? b : undefined);
+const exact = (v: Val): v is bigint | Rat => isInt(v) || isRat(v);
+
+/** How many arguments a function takes, where a wrong number should be reported while typing. */
+const ARITY: Record<string, [number, number]> = {
+  mod: [2, 2], legendre: [2, 2], order: [2, 2], v: [2, 2], digits: [1, 2], digit_list: [1, 2],
+  numerator: [1, 1], denominator: [1, 1], isqrt: [1, 1], is_prime: [1, 1], isprime: [1, 1], sum: [1, 1],
+};
+
 const FUNCS: Record<string, (args: Val[]) => Val> = {
+  is_prime: ([a]) => (isInt(a) ? isPrime(a) : undefined),
+  isprime: ([a]) => (isInt(a) ? isPrime(a) : undefined),
+  mod: ([a, b]) => arith("mod", a, b),
+  isqrt: ([a]) => (isInt(a) ? isqrt(a) : undefined),
+  legendre: ([a, p]) => (isInt(a) && isInt(p) && p > 2n && isPrime(p) ? jacobi(a, p) : undefined),
+  order: ([a, n]) => (isInt(a) && isInt(n) ? order(a, n) : undefined),
+  v: ([p, x]) =>
+    isInt(p) && isPrime(p) && exact(x) && numer(x) !== 0n ? valuation(p, numer(x)) - valuation(p, denom(x)) : undefined,
+  digits: ([n, b]) => {
+    const l = isInt(n) && base(b) ? (base(b) === 10n ? (n < 0n ? -n : n).toString() : digitList(n, base(b)!)) : undefined;
+    return l && BigInt(l.length);
+  },
+  digit_list: ([n, b]) => (isInt(n) && base(b) ? digitList(n, base(b)!) : undefined),
+  numerator: ([a]) => (exact(a) ? numer(a) : undefined),
+  denominator: ([a]) => (exact(a) ? denom(a) : undefined),
+  sum: ([xs]) => (Array.isArray(xs) ? xs.reduce<Val>((a, b) => arith("+", a, b), 0n) : undefined),
   abs: ([a]) => (isRat(a) ? { n: a.n < 0n ? -a.n : a.n, d: a.d } : isInt(a) ? (a < 0n ? -a : a) : typeof a === "number" ? Math.abs(a) : undefined),
   gcd: (xs) => (xs.every(isInt) ? (xs as bigint[]).reduce((x, y) => gcd(x, y)) : undefined),
   lcm: (xs) => (xs.every(isInt) ? (xs as bigint[]).reduce((a, b) => (a === 0n || b === 0n ? 0n : (a / gcd(a, b)) * b)) : undefined),
@@ -405,6 +550,63 @@ export function compile(src: string, opts: CompileOpts): Compiled {
     }
     return n;
   };
+  /** Canonical ref of a property with the parameters that follow, up to the closing parenthesis. */
+  const readParams = (prop: string, pos: number): string => {
+    const ps = opts.params?.get(prop) ?? [];
+    const fail = (m: string): never => {
+      throw new FormulaError(`${prop}: ${m}`, pos);
+    };
+    if (!ps.length) fail("takes no parameters");
+    const given = new Map<string, string>();
+    let bare = 0;
+    while (!isOp(")")) {
+      let q: ParamMeta | undefined;
+      if (peek().t === "name" && toks[p + 1].t === "op" && toks[p + 1].v === "=") {
+        const k = next().v;
+        next();
+        q = ps.find((x) => x.name === k) ?? fail(`has no parameter '${k}' (parameters: ${ps.map((x) => x.name).join(", ")})`);
+      } else {
+        if (ps.length !== 1 || bare++) fail("give parameters as name=value");
+        q = ps[0];
+      }
+      if (given.has(q.name)) fail(`parameter ${q.name} given twice`);
+      let v: Val;
+      if ((q.type === "str" || q.type === "enum") && peek().t === "name") v = next().v;
+      else {
+        const at = add(); // reading A or B here throws below: there are no objects
+        try {
+          v = at({});
+        } catch {
+          fail(`${q.name} must be a constant`);
+        }
+      }
+      given.set(q.name, paramText(q, v, fail));
+      if (isOp(",")) next();
+      else if (!isOp(")")) throw new FormulaError("expected ',' or ')'", peek().pos);
+    }
+    const body = [...ps].sort((x, y) => (x.name < y.name ? -1 : 1)).map((x) => `${x.name}=${given.get(x.name) ?? x.default}`);
+    return `${prop}(${body.join(",")})`;
+  };
+  const readProp = (name: string, key: string): Node => {
+    vars.add(name);
+    props.add(key);
+    const text = `${name}.${key}`;
+    return (e) => {
+      const v = e[name].props[key];
+      if (tracing) tracing.push({ kind: "prop", text, value: v });
+      return v;
+    };
+  };
+  /** After "name(": is this a property of an object, e.g. digit_sum(A) or mod(A, m=6)? */
+  const isPropCall = (name: string): boolean => {
+    if (!opts.knownProps?.has(name)) return false;
+    const [a, b, c, d] = toks.slice(p, p + 4);
+    if (a?.t !== "name" || !opts.vars.includes(a.v)) return false;
+    if (b?.v === ")") return true;
+    if (b?.v !== ",") return false;
+    return !FUNCS[name] || (c?.t === "name" && d?.t === "op" && d.v === "=");
+  };
+
   const primary = (): Node => {
     const tk = next();
     if (tk.t === "num") {
@@ -423,9 +625,21 @@ export function compile(src: string, opts: CompileOpts): Compiled {
         return () => v;
       }
       if (isOp("(")) {
-        const f = FUNCS[tk.v];
-        if (!f) throw new FormulaError(`unknown function '${tk.v}' (known: ${FUNCTION_NAMES.join(", ")})`, tk.pos);
         next();
+        if (isPropCall(tk.v)) {
+          const name = next().v;
+          let key = tk.v;
+          if (isOp(",")) {
+            next();
+            key = readParams(tk.v, tk.pos);
+          }
+          expect(")");
+          return readProp(name, key);
+        }
+        const f = FUNCS[tk.v];
+        if (!f && opts.knownProps?.has(tk.v))
+          throw new FormulaError(`${tk.v}(…) needs ${opts.vars.join(" or ")} itself here: properties of other numbers aren't loaded for connection rules`, tk.pos);
+        if (!f) throw new FormulaError(`unknown function '${tk.v}' (known: ${FUNCTION_NAMES.join(", ")})`, tk.pos);
         const args: Node[] = [];
         if (!isOp(")")) {
           args.push(expr());
@@ -435,6 +649,9 @@ export function compile(src: string, opts: CompileOpts): Compiled {
           }
         }
         expect(")");
+        const [lo, hi] = ARITY[tk.v] ?? [0, 99];
+        if (args.length < lo || args.length > hi)
+          throw new FormulaError(`${tk.v}() takes ${lo === hi ? lo : `${lo} or ${hi}`} argument${hi === 1 ? "" : "s"}`, tk.pos);
         const text = span(tk.pos);
         return (e) => {
           const v = f(args.map((a) => a(e)));
@@ -457,50 +674,11 @@ export function compile(src: string, opts: CompileOpts): Compiled {
         // parameters: the key becomes the canonical ref of that instance, e.g. mod(m=6)
         let key = prop;
         if (isOp("(")) {
-          const ps = opts.params?.get(prop) ?? [];
-          const fail = (m: string): never => {
-            throw new FormulaError(`${prop}: ${m}`, pt.pos);
-          };
-          if (!ps.length) fail("takes no parameters");
           next();
-          const given = new Map<string, string>();
-          let bare = 0;
-          while (!isOp(")")) {
-            let q: ParamMeta | undefined;
-            if (peek().t === "name" && toks[p + 1].t === "op" && toks[p + 1].v === "=") {
-              const k = next().v;
-              next();
-              q = ps.find((x) => x.name === k) ?? fail(`has no parameter '${k}' (parameters: ${ps.map((x) => x.name).join(", ")})`);
-            } else {
-              if (ps.length !== 1 || bare++) fail("give parameters as name=value");
-              q = ps[0];
-            }
-            if (given.has(q.name)) fail(`parameter ${q.name} given twice`);
-            let v: Val;
-            if ((q.type === "str" || q.type === "enum") && peek().t === "name") v = next().v;
-            else {
-              const at = add(); // reading A or B here throws below: there are no objects
-              try {
-                v = at({});
-              } catch {
-                fail(`${q.name} must be a constant`);
-              }
-            }
-            given.set(q.name, paramText(q, v, fail));
-            if (isOp(",")) next();
-            else if (!isOp(")")) throw new FormulaError("expected ',' or ')'", peek().pos);
-          }
+          key = readParams(prop, pt.pos);
           next();
-          const body = [...ps].sort((x, y) => (x.name < y.name ? -1 : 1)).map((x) => `${x.name}=${given.get(x.name) ?? x.default}`);
-          key = `${prop}(${body.join(",")})`;
         }
-        props.add(key);
-        const text = `${name}.${key}`;
-        return (e) => {
-          const v = e[name].props[key];
-          if (tracing) tracing.push({ kind: "prop", text, value: v });
-          return v;
-        };
+        return readProp(name, key);
       }
       return (e) => e[name].v;
     }
