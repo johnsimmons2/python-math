@@ -38,6 +38,7 @@ from numlab.core.settings import SettingRef, setting  # noqa: F401  (re-exported
 COSTS = ("trivial", "cheap", "moderate", "expensive")
 RESULT_TYPES = ("int", "bool", "float", "str", "int_list", "factorization", "enum", "rational")
 PARAM_TYPES = ("int", "rational", "str", "enum")
+FORMULA_VERSION = 2  # bump when the meaning of formulas changes (2: exact fractions)
 
 
 class GuardError(Exception):
@@ -472,7 +473,7 @@ class Registry:
                 if p.kind != "builtin":
                     # user-defined: identity is the source + what it reads, NOT its name or scope,
                     # so promoting a tab formula to global ("Apply all") reuses cached values
-                    digest = hashlib.sha256(f"{cls}|{p.kind}|{p.source}|{dep_h}".encode()).hexdigest()[:24]
+                    digest = hashlib.sha256(f"{cls}|{p.kind}|{FORMULA_VERSION}|{p.source}|{dep_h}".encode()).hexdigest()[:24]
                 else:
                     try:
                         src = textwrap.dedent(inspect.getsource(p.func))

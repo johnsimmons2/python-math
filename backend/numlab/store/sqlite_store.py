@@ -66,6 +66,13 @@ CREATE TABLE IF NOT EXISTS prop_docs (
     updated_at REAL NOT NULL,
     PRIMARY KEY (cls, name)
 );
+CREATE TABLE IF NOT EXISTS prop_instances (
+    cls TEXT NOT NULL,
+    prop TEXT NOT NULL,
+    domains TEXT NOT NULL,
+    updated_at REAL NOT NULL,
+    PRIMARY KEY (cls, prop)
+);
 CREATE TABLE IF NOT EXISTS formulas (
     name TEXT PRIMARY KEY,
     cls TEXT NOT NULL,
@@ -287,6 +294,20 @@ class Store:
             )
         else:
             self._write("DELETE FROM prop_docs WHERE cls=? AND name=?", [(cls, name)], wait=True)
+
+    def get_instances(self) -> dict[str, dict[str, dict]]:
+        """Global parameter domains: {cls: {prop: {param: domain text}}}."""
+        out: dict = {}
+        for cls, prop, dom in self._conn().execute("SELECT cls, prop, domains FROM prop_instances ORDER BY prop"):
+            out.setdefault(cls, {})[prop] = json.loads(dom)
+        return out
+
+    def put_instances(self, cls: str, prop: str, domains: dict):
+        if domains:
+            self._write("INSERT OR REPLACE INTO prop_instances(cls, prop, domains, updated_at) VALUES (?,?,?,?)",
+                        [(cls, prop, json.dumps(domains), time.time())], wait=True)
+        else:
+            self._write("DELETE FROM prop_instances WHERE cls=? AND prop=?", [(cls, prop)], wait=True)
 
     def get_formulas(self) -> list[dict]:
         return [json.loads(r[0]) for r in self._conn().execute("SELECT def FROM formulas ORDER BY updated_at")]

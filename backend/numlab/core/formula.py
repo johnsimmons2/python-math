@@ -8,7 +8,8 @@ Math-style, compiled to closures (no eval of user text)::
 
 * ``x`` is the object; ``x.name`` reads one of its properties (built-in or formula).
 * Any integer property can also be called as a function on another number: ``is_prime(x + 2)``.
-* Integers are exact; ``/`` gives an integer when exact, otherwise a float; ``//`` floors.
+* Parameters go in parentheses: ``x.mod(m=6)``, ``x.mod(6)``, ``mod(x + 1, m=6)``. They must be constants.
+* Arithmetic is exact: ``/`` and decimals such as ``0.5`` give exact fractions; ``//`` floors.
 * Undefined inputs (e.g. a property that is undefined for x) make the result undefined.
 
 Python cells (kind "python") are user code run inside worker processes only, under the watchdog:
@@ -27,7 +28,7 @@ import gmpy2
 from lark import Lark, Token
 from lark.exceptions import LarkError
 
-from numlab.core.registry import GuardError, Resolver, is_error
+from numlab.core.registry import GuardError, RefError, Resolver, is_error
 
 GRAMMAR = r"""
 ?start: expr
@@ -56,6 +57,7 @@ GRAMMAR = r"""
 ?power: postfix ("^" | "**") unary -> pow
       | postfix
 ?postfix: postfix "!" -> fact
+        | postfix "." NAME "(" [expr ("," expr)*] ")" -> attrcall
         | postfix "." NAME -> attr
         | atom
 ?atom: NUMBER -> number
@@ -91,36 +93,46 @@ def _num(v):
     return v
 
 
+def _norm(v):
+    """Whole fractions become plain integers."""
+    return v.numerator if isinstance(v, Fraction) and v.denominator == 1 else v
+
+
 def _div(a, b):
     a, b = _num(a), _num(b)
     if b == 0:
         raise Undefined("division by zero")
-    if isinstance(a, int) and isinstance(b, int) and a % b == 0:
-        return a // b
-    return a / b
+    if isinstance(a, int) and isinstance(b, int):
+        return _norm(Fraction(a, b))
+    return _norm(a / b)
 
 
 def _floordiv(a, b):
     a, b = _num(a), _num(b)
     if b == 0:
         raise Undefined("division by zero")
-    return a // b
+    return _norm(a // b)
 
 
 def _mod(a, b):
     a, b = _num(a), _num(b)
     if b == 0:
         raise Undefined("mod by zero")
-    return a % b
+    return _norm(a % b)
 
 
 def _pow(a, b):
     a, b = _num(a), _num(b)
-    if isinstance(b, int) and b > 100_000 and isinstance(a, int) and abs(a) > 1:
-        raise Undefined("exponent too large")
-    if isinstance(b, int) and b < 0 and isinstance(a, int):
-        return a**b if a in (1, -1) else float(a) ** b
-    return a**b
+    if isinstance(b, int) and isinstance(a, (int, Fraction)):
+        if abs(b) > 100_000 and a not in (0, 1, -1):
+            raise Undefined("exponent too large")
+        if b < 0 and a == 0:
+            raise Undefined("division by zero")
+        return _norm(Fraction(a) ** b) if b < 0 or isinstance(a, Fraction) else a**b
+    v = float(a) ** float(b) if isinstance(a, Fraction) or isinstance(b, Fraction) else a**b
+    if isinstance(v, complex):
+        raise Undefined("not a real number")
+    return v
 
 
 def _fact(n):
@@ -193,6 +205,57 @@ def compile_formula(source: str, cls: str, registry, resolve_name) -> Compiled:
     deps: list[str] = []
     calls: list[str] = []
 
+    def const_params(prop: str, internal: str, nodes) -> dict:
+        """Constant parameters from call arguments: name=value, or one bare value."""
+        pd = registry.props[cls][internal]
+        out: dict = {}
+        for nd in nodes:
+            k, vn = None, nd
+            # "m=6" parses as a comparison between the name m and 6
+            if getattr(nd, "data", None) == "compare" and len(nd.children) == 3 and str(nd.children[1]) == "=":
+                left = nd.children[0]
+                if getattr(left, "data", None) == "name":
+                    k, vn = str(left.children[0]), nd.children[2]
+            if k is None:
+                if len(pd.params) != 1 or len(nodes) != 1:
+                    raise FormulaError(f"{prop}: give parameters as name=value")
+                k = pd.params[0].name
+            if k in out:
+                raise FormulaError(f"{prop}: parameter {k} given twice")
+            if getattr(vn, "data", None) == "name" and str(vn.children[0]) not in ("x", *CONSTS):
+                out[k] = str(vn.children[0])  # a word, for text / enum parameters
+                continue
+            try:
+                out[k] = ev(vn)(None, None)
+            except FormulaError:
+                raise
+            except Exception:
+                raise FormulaError(f"{prop}: parameter {k} must be a constant") from None
+            if out[k] is None:
+                raise FormulaError(f"{prop}: parameter {k} must be a constant")
+        try:
+            registry.instance(cls, internal, out)  # validates; defaults are resolved when evaluated
+        except RefError as e:
+            raise FormulaError(str(e)) from None
+        return out
+
+    def prop_of(base, prop, nodes):
+        internal = resolve_name(prop)
+        kw = const_params(prop, internal, nodes) if nodes else {}
+        if getattr(base, "data", None) == "name" and str(base.children[0]) == "x":
+            deps.append(prop)
+
+            def get(x, p):
+                v = p.get(internal, **kw)
+                if is_error(v):
+                    raise Undefined(f"x.{prop} is undefined")
+                return v
+
+            return get
+        inner = ev(base)  # property of another number: (x+1).digit_sum
+        calls.append(prop)
+        return lambda x, p: _other(registry, cls, inner(x, p), internal, kw)
+
     def ev(node):
         if isinstance(node, Token):
             raise FormulaError(f"unexpected {node!r}")
@@ -202,8 +265,7 @@ def compile_formula(source: str, cls: str, registry, resolve_name) -> Compiled:
             if re.fullmatch(r"\d+", s):
                 v = int(s)
             else:
-                f = Fraction(s)
-                v = f.numerator if f.denominator == 1 else float(f)
+                v = _norm(Fraction(s))
             return lambda x, p: v
         if t == "name":
             n = str(ch[0])
@@ -214,38 +276,26 @@ def compile_formula(source: str, cls: str, registry, resolve_name) -> Compiled:
                 return lambda x, p: c
             raise FormulaError(f"unknown name '{n}' (use x for the object, x.{n} for a property)")
         if t == "attr":
-            base, prop = ch[0], str(ch[1])
-            if getattr(base, "data", None) == "name" and str(base.children[0]) == "x":
-                internal = resolve_name(prop)
-                deps.append(prop)
-
-                def get(x, p, internal=internal, prop=prop):
-                    v = p.get(internal)
-                    if is_error(v):
-                        raise Undefined(f"x.{prop} is undefined")
-                    return v
-
-                return get
-            # property of another number: (x+1).digit_sum
-            inner = ev(base)
-            internal = resolve_name(prop)
-            calls.append(prop)
-            return lambda x, p, inner=inner, internal=internal: _other(registry, cls, inner(x, p), internal)
+            return prop_of(ch[0], str(ch[1]), [])
+        if t == "attrcall":
+            return prop_of(ch[0], str(ch[1]), [a for a in ch[2:] if a is not None])
         if t == "call":
             fname = str(ch[0])
-            args = [ev(a) for a in ch[1:] if a is not None]
+            nodes = [a for a in ch[1:] if a is not None]
             if fname in FUNCS:
                 f = FUNCS[fname]
+                args = [ev(a) for a in nodes]
                 return lambda x, p, f=f, args=args: f(*(a(x, p) for a in args))
             try:
                 internal = resolve_name(fname)
             except FormulaError:
                 raise FormulaError(f"unknown function '{fname}' (functions: {', '.join(sorted(FUNCS))}, or any property name)") from None
-            if len(args) != 1:
+            if not nodes or (len(nodes) > 1 and not registry.props[cls][internal].params):
                 raise FormulaError(f"{fname}() takes one argument")
+            kw = const_params(fname, internal, nodes[1:]) if len(nodes) > 1 else {}
             calls.append(fname)
-            a0 = args[0]
-            return lambda x, p, a0=a0, internal=internal: _other(registry, cls, a0(x, p), internal)
+            a0 = ev(nodes[0])
+            return lambda x, p: _other(registry, cls, a0(x, p), internal, kw)
         if t == "listlit":
             items = [ev(a) for a in ch if a is not None]
             return lambda x, p: [i(x, p) for i in items]
@@ -279,9 +329,9 @@ def compile_formula(source: str, cls: str, registry, resolve_name) -> Compiled:
             a = ev(ch[0])
             return lambda x, p: _fact(a(x, p))
         binops = {
-            "add": lambda a, b: _num(a) + _num(b),
-            "sub": lambda a, b: _num(a) - _num(b),
-            "mul": lambda a, b: _num(a) * _num(b),
+            "add": lambda a, b: _norm(_num(a) + _num(b)),
+            "sub": lambda a, b: _norm(_num(a) - _num(b)),
+            "mul": lambda a, b: _norm(_num(a) * _num(b)),
             "div": _div,
             "floordiv": _floordiv,
             "mod": _mod,
@@ -309,12 +359,12 @@ def compile_formula(source: str, cls: str, registry, resolve_name) -> Compiled:
     return Compiled(run, sorted(set(deps)), sorted(set(calls)))
 
 
-def _other(registry, cls, value, internal):
+def _other(registry, cls, value, internal, kw=None):
     """Evaluate property `internal` on another number (e.g. is_prime(x + 2))."""
     value = _num(value)
     if not isinstance(value, int):
         raise Undefined("property functions need an integer argument")
-    v = Resolver(registry, cls, value).get(internal)
+    v = Resolver(registry, cls, value).get(internal, **(kw or {}))
     if is_error(v):
         raise Undefined(v["$error"])
     return v

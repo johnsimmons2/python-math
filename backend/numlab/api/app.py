@@ -16,6 +16,7 @@ from numlab.api.scans import Scanner
 from numlab.api.formulas import payload as formula_payload
 from numlab.api.services import (CollectionService, ComputeService, Hub, Objects, UserError, canonical_refs,
                                  job_listener, parse_refs)
+from numlab.api import instances
 from numlab.core.domains import DomainError, parse_domain
 from numlab.core.expr import ExprError, SizeError
 from numlab.core.formula import FormulaError
@@ -67,6 +68,16 @@ class StatsIn(SpecIn):
 
 class OeisMatchIn(SpecIn):
     limit: int = 10_000
+
+
+class ExpandIn(BaseModel):
+    cls: str = "integer"
+    items: list[dict]  # [{prop, domains: {param: text}}]
+
+
+class DomainsIn(BaseModel):
+    domains: dict[str, str]
+    merge: bool = False
 
 
 class FormulaIn(BaseModel):
@@ -197,6 +208,8 @@ def create_app(data_dir=None, settings_override: dict | None = None) -> FastAPI:
             "classes": {k: c.__dict__ for k, c in REGISTRY.classes.items()},
             "props": {cls: [p.meta() for p in ps.values()] for cls, ps in REGISTRY.props.items()},
             "sequences": [s.meta() for s in REGISTRY.sequences.values()],
+            "instances": {cls: {prop: {"domains": dom, **instances.safe_expand(cls, prop, dom)} for prop, dom in ps.items()}
+                          for cls, ps in S.store.get_instances().items()},
         }
 
     # ------------------------------------------------------------------ input parsing
@@ -568,6 +581,27 @@ def create_app(data_dir=None, settings_override: dict | None = None) -> FastAPI:
         refs = [p.ref({param.name: v}) for v in d.values[:200]]
         return {"param": param.name, "count": len(d), "values": to_wire(d.values[:200]),
                 "refs": refs, "skipped": d.skipped, "notes": d.notes}
+
+    @app.post("/api/instances/expand")
+    def expand_instances(body: ExpandIn):
+        """Instances for each {prop, domains}; a bad domain is reported in its own entry."""
+        return {"results": [instances.safe_expand(body.cls, str(i.get("prop")), i.get("domains") or {}) for i in body.items[:200]]}
+
+    @app.put("/api/instances/{cls}/{prop}")
+    def put_instances(cls: str, prop: str, body: DomainsIn):
+        """Set (or extend, merge=true) the instances every tab lists; {} removes them."""
+        if cls not in REGISTRY.props:
+            raise HTTPException(404, f"unknown class {cls}")
+        try:
+            dom = instances.clean(cls, prop, body.domains)
+            if body.merge:
+                dom = instances.merge(S.store.get_instances().get(cls, {}).get(prop, {}), dom)
+            res = instances.expand(cls, prop, dom)
+        except DomainError as e:
+            raise UserError(str(e)) from None
+        S.store.put_instances(cls, prop, dom)
+        _meta_changed()
+        return {"domains": dom, **res}
 
     # ------------------------------------------------------------------ settings & workspaces
     @app.get("/api/settings")
