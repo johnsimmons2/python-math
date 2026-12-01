@@ -15,6 +15,7 @@ from numlab import __version__
 from numlab.api.scans import Scanner
 from numlab.api.services import (CollectionService, ComputeService, Hub, Objects, UserError, canonical_refs,
                                  job_listener, parse_refs)
+from numlab.core.domains import DomainError, parse_domain
 from numlab.core.expr import ExprError, SizeError
 from numlab.core.numbers import to_wire
 from numlab.core.registry import DOC_FIELDS, REGISTRY, default_doc
@@ -432,8 +433,6 @@ def create_app(data_dir=None, settings_override: dict | None = None) -> FastAPI:
     @app.post("/api/domain/preview")
     def domain_preview(body: DomainIn):
         """Values of a parameter domain such as [1,5];1 or (1,3];0.5 for one property's parameter."""
-        from numlab.core.domains import DomainError, parse_domain
-
         p = parse_refs(body.cls, [body.prop])[0].prop
         if not p.params:
             raise UserError(f"{p.name} has no parameters")
