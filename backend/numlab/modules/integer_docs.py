@@ -45,6 +45,7 @@ D = {
         summary="Number of bits needed to write |n| in binary.",
         meaning="⌊log₂|n|⌋ + 1 for n ≠ 0; 0 for n = 0.",
         calculation="Python int.bit_length().",
+        notes="OEIS A070939 gives 1 for n = 0 (writing '0' takes one digit); here it is 0.",
         oeis="A070939",
     ),
     "popcount": dict(
