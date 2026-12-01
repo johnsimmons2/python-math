@@ -306,7 +306,7 @@ Columns: result type · cost · parameters · OEIS reference to check. "fact." m
 - `next_prime_gap`, `prev_prime_gap` · A001223-style
 - `prime_index` (pₖ = n) · A000720 restricted to primes
 - `is_sophie_germain` · A005384; `is_safe_prime` · A005385
-- `is_cousin_prime`, `is_sexy_prime`, `is_chen_prime` · A109909
+- `is_cousin_prime`, `is_sexy_prime`, `is_chen_prime` · A109611
 - `is_pythagorean_prime` · A002144; `is_emirp` · A006567; `is_palindromic_prime` · A002385; `is_circular_prime` · A068652
 - `is_fermat_pseudoprime(base)` (default 2) · A001567; `is_strong_pseudoprime(base)` · A001262
 - `is_wieferich` · A001220
