@@ -1,7 +1,7 @@
 // Graph-theory metadata for the node graph's "Graph info" sub-tab. Every metric returns the nodes
 // (and optionally edges) that witness it, so the UI can highlight them. Expensive searches
 // (maximum clique, diameter) run under time budgets and say when they were cut short.
-import type { Val } from "../../formula/expr";
+import { cmp as cmpVal, show, type Val } from "../../formula/expr";
 import type { GraphSnapshot } from "./graphStore";
 import { components } from "./physics";
 
@@ -16,12 +16,7 @@ export type Metric = {
 };
 export type Section = { title: string; metrics: Metric[] };
 
-const cmpVal = (a: Val, b: Val): number | null => {
-  if (typeof a === "bigint" && typeof b === "bigint") return a < b ? -1 : a > b ? 1 : 0;
-  if ((typeof a === "bigint" || typeof a === "number") && (typeof b === "bigint" || typeof b === "number")) return Number(a) - Number(b);
-  return null;
-};
-const fmtVal = (v: Val) => (typeof v === "bigint" ? (v.toString().length > 18 ? `${v.toString().slice(0, 8)}…(${v.toString().length} digits)` : v.toString()) : String(v));
+const fmtVal = (v: Val) => show(v, 18);
 
 /** Nodes achieving the min / max of a numeric value. */
 function extremes(n: number, get: (i: number) => Val): { min: Val; max: Val; minNodes: number[]; maxNodes: number[] } | null {
@@ -103,8 +98,8 @@ export function computeMetrics(s: GraphSnapshot, budgetMs = 400): Section[] {
   for (const p of props) {
     const ex = extremes(n, (i) => s.objs[i]?.props[p]);
     if (!ex) continue;
-    valueMetrics.push({ key: `p-max-${p}`, label: `highest ${p}`, value: fmtVal(ex.max), nodes: ex.maxNodes, prop: p });
-    valueMetrics.push({ key: `p-min-${p}`, label: `lowest ${p}`, value: fmtVal(ex.min), nodes: ex.minNodes, prop: p });
+    valueMetrics.push({ key: `p-max-${p}`, label: `highest ${p}`, value: fmtVal(ex.max), nodes: ex.maxNodes, prop: p.split("(")[0] });
+    valueMetrics.push({ key: `p-min-${p}`, label: `lowest ${p}`, value: fmtVal(ex.min), nodes: ex.minNodes, prop: p.split("(")[0] });
   }
   if (valueMetrics.length) sections.push({ title: "Values used by the connection rules", metrics: valueMetrics });
 

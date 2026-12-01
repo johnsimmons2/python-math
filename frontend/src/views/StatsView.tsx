@@ -5,6 +5,7 @@ import { BarChart, fmt, ScatterChart, type Bar } from "../components/Charts";
 import { FracView } from "../components/FracView";
 import { IntView } from "../components/NumberView";
 import { PropHover, PropLabel } from "../components/PropLabel";
+import { AddInstance } from "../components/InstanceEditor";
 import { GroupTable } from "./GroupTable";
 
 type Scope = { scope: "page" | "all"; sample: number };
@@ -66,7 +67,7 @@ export function StatsView({
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
   };
-  useEffect(run, [specKey, scope.scope, scope.sample, scope.scope === "page" ? offset : 0, limit, skipExpensive]);
+  useEffect(run, [specKey, scope.scope, scope.sample, scope.scope === "page" ? offset : 0, limit, skipExpensive, props.join()]);
 
   const change = (s: Scope) => {
     setScope(s);
@@ -126,6 +127,7 @@ export function StatsView({
         <button onClick={run} disabled={loading}>
           {loading ? "Computing…" : "Recompute"}
         </button>
+        <AddInstance cls={(spec.cls as string) ?? "integer"} />
         {loading && <span className="muted small"><span className="spinner" /> scanning in background workers (progress in Jobs)</span>}
       </div>
       {error && <div className="error-box">{error}</div>}

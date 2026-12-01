@@ -4,10 +4,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { PropMeta } from "../api/client";
 import { requestValues, useValuesVersion, values } from "../api/live";
-import { useTabProps } from "../api/props";
+import { useTabProps, withRefs } from "../api/props";
 import { useSettings } from "../api/settings";
 import { isError, isFrac, shortText, toBigInt, type Wire } from "../api/wire";
 import { FormulaEditor } from "../components/FormulaEditor";
+import { AddInstance } from "../components/InstanceEditor";
 import { ValueView } from "../components/NumberView";
 import { PropHover } from "../components/PropLabel";
 import { useTab } from "../panels/tabContext";
@@ -38,11 +39,12 @@ function compare(a: Wire | undefined, b: Wire | undefined): number {
 export function TableView({ cls, rows, selectedId, onSelect }: ViewProps) {
   const ver = useValuesVersion();
   const { tabId, params, update } = useTab();
-  const props = useTabProps(cls, tabId);
+  const tabProps = useTabProps(cls, tabId);
+  const props = useMemo(() => withRefs(tabProps, params.tableCols ?? []), [tabProps, params.tableCols]);
   const epoch = useSettings((s) => s.epoch);
   // columns are keyed by ref (a bare name means a parameterized property's default instance)
-  const byName = useMemo(() => new Map(props.flatMap((p) => [[p.name, p], [p.ref, p]] as [string, PropMeta][])), [props]);
-  const tabFormulas = props.filter((p) => p.scope === `tab:${tabId}`).map((p) => p.ref);
+  const byName = useMemo(() => new Map(props.flatMap((p) => (p.instance ? [[p.ref, p]] : [[p.name, p], [p.ref, p]]) as [string, PropMeta][])), [props]);
+  const tabFormulas = props.filter((p) => p.scope === `tab:${tabId}` && !p.instance).map((p) => p.ref);
   const cols: PropMeta[] = (params.tableCols ?? [...tabFormulas, ...DEFAULT_COLS]).map((n) => byName.get(n)).filter(Boolean) as PropMeta[];
   const setCols = (names: string[]) => update({ tableCols: names });
   const [sort, setSort] = useState<{ col: string; dir: 1 | -1 } | null>(null);
@@ -122,6 +124,7 @@ export function TableView({ cls, rows, selectedId, onSelect }: ViewProps) {
                   </PropHover>
                 ))}
               </div>
+              <AddInstance cls={cls} />
             </div>
           )}
         </div>

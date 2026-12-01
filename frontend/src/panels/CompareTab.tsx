@@ -3,7 +3,7 @@
 import type { IDockviewPanelProps } from "dockview-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type Comparison, type NumericSummary, type SetOp } from "../api/client";
-import { useApp } from "../api/live";
+import { useTabProps } from "../api/props";
 import { isFrac, shortText, type Item, type Wire } from "../api/wire";
 import { fmt } from "../components/Charts";
 import { FracView } from "../components/FracView";
@@ -49,7 +49,6 @@ function valueSet(n: NumericSummary | undefined, cats: [string, number][] | unde
 
 export function CompareTab(props: IDockviewPanelProps<CompareParams>) {
   const [p, setP] = useState<CompareParams>(props.params);
-  const meta = useApp((s) => s.meta);
   const [data, setData] = useState<Comparison | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -58,7 +57,7 @@ export function CompareTab(props: IDockviewPanelProps<CompareParams>) {
   const run = useRef(0);
 
   const cls = (p.a.spec.cls as string) ?? "integer";
-  const propMeta = meta?.props[cls] ?? [];
+  const propMeta = useTabProps(cls, null); // everything every tab lists
   const byName = Object.fromEntries(propMeta.map((m) => [m.ref, m]));
   const props_ = useMemo(() => propMeta.filter((m) => !p.skipExpensive || m.cost !== "expensive").map((m) => m.ref), [propMeta, p.skipExpensive]);
 

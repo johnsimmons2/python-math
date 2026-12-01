@@ -3,6 +3,7 @@
 // The definition code is always read-only.
 import type { IDockviewPanelProps } from "dockview-react";
 import { useEffect, useState } from "react";
+import { useApp } from "../api/live";
 import { resetDoc, saveDoc, usePropDoc, type DocFields, type PropDoc } from "../api/docs";
 import { openPropDoc } from "../workspace";
 
@@ -94,6 +95,7 @@ function Relationships({ doc, cls }: { doc: PropDoc; cls: string }) {
           <span className="muted small">nothing (computed directly from the value)</span>
         )}
       </div>
+      {doc.meta.params.length > 0 && <GlobalInstances cls={cls} name={doc.meta.name} />}
       <div className="muted small" style={{ marginTop: 6 }}>
         used by
       </div>
@@ -109,6 +111,29 @@ function Relationships({ doc, cls }: { doc: PropDoc; cls: string }) {
         )}
       </div>
     </section>
+  );
+}
+
+/** Instances listed in every tab (added with "Apply all" in the inspector). */
+function GlobalInstances({ cls, name }: { cls: string; name: string }) {
+  const g = useApp((s) => s.meta?.instances?.[cls]?.[name]);
+  return (
+    <>
+      <div className="muted small" style={{ marginTop: 6 }}>
+        instances in every tab
+      </div>
+      <div className="flags">
+        {g?.instances.length ? (
+          g.instances.map((i) => (
+            <code key={i.ref} className="chip">
+              {i.ref}
+            </code>
+          ))
+        ) : (
+          <span className="muted small">{g?.error ?? "only the default"}</span>
+        )}
+      </div>
+    </>
   );
 }
 

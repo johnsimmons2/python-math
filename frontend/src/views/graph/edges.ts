@@ -1,4 +1,5 @@
 // Connection rules for the node-graph view, and pairwise edge computation.
+import type { ParamMeta } from "../../api/client";
 import { compile, FormulaError, type Compiled, type Env, type Obj } from "../../formula/expr";
 
 export type Direction = "directed" | "bidirectional" | "undirected";
@@ -33,9 +34,9 @@ export const EDGE_TEMPLATES: Omit<EdgeRule, "id" | "enabled" | "color">[] = [
 
 export const MAX_EDGES_PER_RULE = 5000;
 
-export function compileRule(r: EdgeRule, knownProps: Set<string>): Compiled | FormulaError {
+export function compileRule(r: EdgeRule, knownProps: Set<string>, params?: Map<string, ParamMeta[]>): Compiled | FormulaError {
   try {
-    return compile(r.formula, { vars: ["A", "B"], knownProps });
+    return compile(r.formula, { vars: ["A", "B"], knownProps, params });
   } catch (e) {
     return e instanceof FormulaError ? e : new FormulaError(String(e), 0);
   }

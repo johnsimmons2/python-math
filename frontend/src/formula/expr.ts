@@ -1,9 +1,13 @@
 // Safe math-style formula compiler (no eval). Used by graph connection rules, where a formula is
 // evaluated for every pair of objects A and B, e.g. `B.collatz_steps < A.collatz_steps`.
-// Integers are exact (BigInt); `/` stays exact when it divides evenly, otherwise gives a float.
-import { isError, isFrac, toBigInt, type Wire } from "../api/wire";
+// Arithmetic is exact: integers are BigInt, and `/` and decimals such as 0.5 give exact fractions.
+// Parameters go in parentheses and must be constants: `A.mod(m=6)`, `A.mod(6)`.
+import type { ParamMeta } from "../api/client";
+import { isError, isFrac, toBigInt, toFrac, type Wire } from "../api/wire";
 
-export type Val = bigint | number | boolean | string | Val[] | undefined;
+/** An exact non-integer fraction in lowest terms (d > 1). */
+export type Rat = { n: bigint; d: bigint };
+export type Val = bigint | number | boolean | string | Rat | Val[] | undefined;
 
 /** An object bound to a variable (A, B or x): its value, list position and property values. */
 export type Obj = { v: Val; index: number; props: Record<string, Val> };
@@ -22,7 +26,10 @@ export function toVal(w: Wire | undefined): Val {
   if (b !== null) return b;
   if (typeof w === "number" || typeof w === "boolean" || typeof w === "string") return w;
   if (Array.isArray(w)) return w.map(toVal);
-  if (isFrac(w)) return Number(w.$frac.approx); // exact rationals in formulas come with Milestone 3
+  if (isFrac(w)) {
+    const f = toFrac(w);
+    return f ? rat(f[0], f[1]) : Number(w.$frac.approx); // too large to send inline: approximate
+  }
   return undefined; // huge summarized ints and other shapes are not usable in formulas
 }
 
@@ -62,14 +69,38 @@ function tokenize(src: string): Tok[] {
 
 // ------------------------------------------------------------------ numeric helpers
 const isInt = (v: Val): v is bigint => typeof v === "bigint";
-const isNum = (v: Val): v is bigint | number => typeof v === "bigint" || typeof v === "number";
-const toF = (v: bigint | number) => (typeof v === "bigint" ? Number(v) : v);
+const isRat = (v: Val): v is Rat => typeof v === "object" && !Array.isArray(v);
+const isNum = (v: Val): v is bigint | number | Rat => typeof v === "bigint" || typeof v === "number" || isRat(v);
+const toF = (v: bigint | number | Rat): number => {
+  if (!isRat(v)) return Number(v);
+  const x = Number(v.n), y = Number(v.d);
+  if (Number.isFinite(x) && Number.isFinite(y)) return x / y;
+  const bits = (b: bigint) => (b < 0n ? -b : b).toString(2).length; // both huge: scale down first
+  const sh = BigInt(Math.max(0, Math.max(bits(v.n), bits(v.d)) - 1000));
+  return Number(v.n >> sh) / Number(v.d >> sh);
+};
+const numer = (v: bigint | Rat) => (isRat(v) ? v.n : v);
+const denom = (v: bigint | Rat) => (isRat(v) ? v.d : 1n);
+
+/** n/d in lowest terms; a plain integer when it divides evenly. */
+export function rat(n: bigint, d: bigint): bigint | Rat | undefined {
+  if (d === 0n) return undefined;
+  if (d < 0n) [n, d] = [-n, -d];
+  const g = gcd(n, d);
+  return d === g ? n / g : { n: n / g, d: d / g };
+}
+const floorDiv = (a: bigint, b: bigint) => {
+  const q = a / b;
+  return a % b !== 0n && a < 0n !== b < 0n ? q - 1n : q;
+};
 
 function parseNumber(s: string): Val {
   if (/^\d+$/.test(s)) return BigInt(s);
-  const m = /^(\d+)(?:\.(\d+))?[eE]\+?(\d+)$/.exec(s);
-  if (m && (m[2] ?? "").length <= +m[3]) return BigInt(m[1] + (m[2] ?? "") + "0".repeat(+m[3] - (m[2] ?? "").length));
-  return parseFloat(s);
+  const m = /^(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(s);
+  const shift = m ? +(m[3] ?? 0) - (m[2] ?? "").length : 0;
+  if (!m || Math.abs(shift) > 100_000) return parseFloat(s);
+  const digits = BigInt(m[1] + (m[2] ?? ""));
+  return shift >= 0 ? digits * 10n ** BigInt(shift) : rat(digits, 10n ** BigInt(-shift));
 }
 
 function arith(op: string, a: Val, b: Val): Val {
@@ -79,14 +110,22 @@ function arith(op: string, a: Val, b: Val): Val {
       case "+": return a + b;
       case "-": return a - b;
       case "*": return a * b;
-      case "/": return b === 0n ? undefined : a % b === 0n ? a / b : Number(a) / Number(b);
-      case "//": {
-        if (b === 0n) return undefined;
-        const q = a / b;
-        return (a % b !== 0n && (a < 0n) !== (b < 0n)) ? q - 1n : q;
-      }
-      case "mod": return b === 0n ? undefined : ((a % b) + b) % b;
-      case "^": return b < 0n ? Number(a) ** Number(b) : b > 100_000n ? undefined : a ** b;
+      case "/": return rat(a, b);
+      case "//": return b === 0n ? undefined : floorDiv(a, b);
+      case "mod": return b === 0n ? undefined : a - b * floorDiv(a, b);
+      case "^": return powInt(a, b);
+    }
+  }
+  if (typeof a !== "number" && typeof b !== "number") {
+    const an = numer(a), ad = denom(a), bn = numer(b), bd = denom(b);
+    switch (op) {
+      case "+": return rat(an * bd + bn * ad, ad * bd);
+      case "-": return rat(an * bd - bn * ad, ad * bd);
+      case "*": return rat(an * bn, ad * bd);
+      case "/": return rat(an * bd, ad * bn);
+      case "//": return bn === 0n ? undefined : floorDiv(an * bd, ad * bn);
+      case "mod": return bn === 0n ? undefined : arith("-", a, arith("*", b, floorDiv(an * bd, ad * bn)));
+      case "^": if (isInt(b)) return powInt(a, b);
     }
   }
   const x = toF(a), y = toF(b);
@@ -102,9 +141,20 @@ function arith(op: string, a: Val, b: Val): Val {
   return undefined;
 }
 
-function cmp(a: Val, b: Val): number | null {
+function powInt(a: bigint | Rat, b: bigint): Val {
+  const n = numer(a), d = denom(a), e = b < 0n ? -b : b;
+  if (b < 0n && n === 0n) return undefined;
+  if (e > 100_000n && !(d === 1n && n >= -1n && n <= 1n)) return undefined;
+  return b < 0n ? rat(d ** e, n ** e) : rat(n ** e, d ** e);
+}
+
+export function cmp(a: Val, b: Val): number | null {
   if (isInt(a) && isInt(b)) return a < b ? -1 : a > b ? 1 : 0;
-  if (isNum(a) && isNum(b)) return toF(a) - toF(b);
+  if (isNum(a) && isNum(b)) {
+    if (typeof a === "number" || typeof b === "number") return toF(a) - toF(b);
+    const x = numer(a) * denom(b), y = numer(b) * denom(a);
+    return x < y ? -1 : x > y ? 1 : 0;
+  }
   if (typeof a === "string" && typeof b === "string") return a < b ? -1 : a > b ? 1 : 0;
   return null;
 }
@@ -117,16 +167,16 @@ function eq(a: Val, b: Val): boolean {
   return c === 0;
 }
 
-const gcd = (a: bigint, b: bigint): bigint => {
+function gcd(a: bigint, b: bigint): bigint {
   a = a < 0n ? -a : a;
   b = b < 0n ? -b : b;
   while (b) [a, b] = [b, a % b];
   return a;
-};
+}
 
 const FUNCS: Record<string, (args: Val[]) => Val> = {
-  abs: ([a]) => (isInt(a) ? (a < 0n ? -a : a) : typeof a === "number" ? Math.abs(a) : undefined),
-  gcd: (xs) => (xs.every(isInt) ? (xs as bigint[]).reduce(gcd) : undefined),
+  abs: ([a]) => (isRat(a) ? { n: a.n < 0n ? -a.n : a.n, d: a.d } : isInt(a) ? (a < 0n ? -a : a) : typeof a === "number" ? Math.abs(a) : undefined),
+  gcd: (xs) => (xs.every(isInt) ? (xs as bigint[]).reduce((x, y) => gcd(x, y)) : undefined),
   lcm: (xs) => (xs.every(isInt) ? (xs as bigint[]).reduce((a, b) => (a === 0n || b === 0n ? 0n : (a / gcd(a, b)) * b)) : undefined),
   min: (xs) => (xs.every(isNum) ? xs.reduce((a, b) => ((cmp(a, b) ?? 0) <= 0 ? a : b)) : undefined),
   max: (xs) => (xs.every(isNum) ? xs.reduce((a, b) => ((cmp(a, b) ?? 0) >= 0 ? a : b)) : undefined),
@@ -142,7 +192,7 @@ const FUNCS: Record<string, (args: Val[]) => Val> = {
     return isNum(a) ? Math.log10(toF(a)) : undefined;
   },
   sqrt: ([a]) => (isNum(a) ? Math.sqrt(toF(a)) : undefined),
-  floor: ([a]) => (isInt(a) ? a : typeof a === "number" ? BigInt(Math.floor(a)) : undefined),
+  floor: ([a]) => (isRat(a) ? floorDiv(a.n, a.d) : isInt(a) ? a : typeof a === "number" ? BigInt(Math.floor(a)) : undefined),
 };
 export const FUNCTION_NAMES = Object.keys(FUNCS);
 
@@ -168,6 +218,7 @@ export function show(v: Val, max = 24): string {
     return s.length <= max ? s : `${s.slice(0, 6)}…${s.slice(-4)} (${s.replace("-", "").length} digits)`;
   }
   if (typeof v === "number") return String(+v.toPrecision(10));
+  if (isRat(v)) return `${show(v.n, max)}/${show(v.d, max)} (≈ ${+toF(v).toPrecision(6)})`;
   if (Array.isArray(v)) return `[${v.slice(0, 8).map((x) => show(x, 12)).join(", ")}${v.length > 8 ? ", …" : ""}]`;
   return String(v);
 }
@@ -175,7 +226,27 @@ export function show(v: Val, max = 24): string {
 // ------------------------------------------------------------------ parser -> closures
 type Node = (env: Env) => Val;
 
-export function compile(src: string, opts: { vars: string[]; knownProps?: Set<string> }): Compiled {
+/** Text of a constant parameter value as it appears in a canonical ref, checked like the server does. */
+function paramText(q: ParamMeta, v: Val, fail: (m: string) => never): string {
+  if (q.type === "str") return JSON.stringify(String(v));
+  if (q.type === "enum") return q.choices?.includes(String(v)) ? String(v) : fail(`${q.name} must be one of ${q.choices?.join(", ")}`);
+  if (v === undefined || typeof v === "number" || !isNum(v)) return fail(`${q.name} must be an exact number`);
+  if (q.type === "int" && !isInt(v)) return fail(`${q.name} must be an integer`);
+  const bound = (b: number | string | null): Val => {
+    if (b === null) return undefined;
+    const [n, d] = String(b).split("/");
+    return /^-?\d+$/.test(n) ? rat(BigInt(n), BigInt(d ?? "1")) : undefined;
+  };
+  const lo = bound(q.min), hi = bound(q.max);
+  if (lo !== undefined && cmp(v, lo)! < 0) fail(`${q.name} must be at least ${q.min}`);
+  if (hi !== undefined && cmp(v, hi)! > 0) fail(`${q.name} must be at most ${q.max}`);
+  return isRat(v) ? `${v.n}/${v.d}` : String(v);
+}
+
+/** Properties a formula may use: names, and the parameters of parameterized ones. */
+export type CompileOpts = { vars: string[]; knownProps?: Set<string>; params?: Map<string, ParamMeta[]> };
+
+export function compile(src: string, opts: CompileOpts): Compiled {
   const toks = tokenize(src);
   let p = 0;
   const props = new Set<string>();
@@ -383,10 +454,50 @@ export function compile(src: string, opts: { vars: string[]; knownProps?: Set<st
         if (prop === "index") return (e) => BigInt(e[name].index);
         if (prop === "value") return (e) => e[name].v;
         if (opts.knownProps && !opts.knownProps.has(prop)) throw new FormulaError(`unknown property '${prop}'`, pt.pos);
-        props.add(prop);
-        const text = `${name}.${prop}`;
+        // parameters: the key becomes the canonical ref of that instance, e.g. mod(m=6)
+        let key = prop;
+        if (isOp("(")) {
+          const ps = opts.params?.get(prop) ?? [];
+          const fail = (m: string): never => {
+            throw new FormulaError(`${prop}: ${m}`, pt.pos);
+          };
+          if (!ps.length) fail("takes no parameters");
+          next();
+          const given = new Map<string, string>();
+          let bare = 0;
+          while (!isOp(")")) {
+            let q: ParamMeta | undefined;
+            if (peek().t === "name" && toks[p + 1].t === "op" && toks[p + 1].v === "=") {
+              const k = next().v;
+              next();
+              q = ps.find((x) => x.name === k) ?? fail(`has no parameter '${k}' (parameters: ${ps.map((x) => x.name).join(", ")})`);
+            } else {
+              if (ps.length !== 1 || bare++) fail("give parameters as name=value");
+              q = ps[0];
+            }
+            if (given.has(q.name)) fail(`parameter ${q.name} given twice`);
+            let v: Val;
+            if ((q.type === "str" || q.type === "enum") && peek().t === "name") v = next().v;
+            else {
+              const at = add(); // reading A or B here throws below: there are no objects
+              try {
+                v = at({});
+              } catch {
+                fail(`${q.name} must be a constant`);
+              }
+            }
+            given.set(q.name, paramText(q, v, fail));
+            if (isOp(",")) next();
+            else if (!isOp(")")) throw new FormulaError("expected ',' or ')'", peek().pos);
+          }
+          next();
+          const body = [...ps].sort((x, y) => (x.name < y.name ? -1 : 1)).map((x) => `${x.name}=${given.get(x.name) ?? x.default}`);
+          key = `${prop}(${body.join(",")})`;
+        }
+        props.add(key);
+        const text = `${name}.${key}`;
         return (e) => {
-          const v = e[name].props[prop];
+          const v = e[name].props[key];
           if (tracing) tracing.push({ kind: "prop", text, value: v });
           return v;
         };

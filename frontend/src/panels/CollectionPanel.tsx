@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState, type MouseEvent } from "react";
 import { api, type CollectionSpec } from "../api/client";
 import { useApp } from "../api/live";
-import { useTabProps } from "../api/props";
+import { useTabProps, withRefs } from "../api/props";
 import type { Item } from "../api/wire";
+import { AddInstance } from "../components/InstanceEditor";
 import { MetricsBar } from "../components/MetricsBar";
 import { RulesEditor } from "../components/RulesEditor";
 import { PropHover } from "../components/PropLabel";
@@ -42,7 +43,9 @@ export function CollectionPanel() {
     };
   }, [specKey, state.page, state.pageSize]);
 
-  const propMeta = useTabProps(cls, tabId); // global properties + this tab's formulas
+  const tabProps = useTabProps(cls, tabId); // global properties + this tab's formulas and instances
+  const savedRefs = [...(state.tileProps ?? []), ...(state.rules ?? []).map((r) => r.prop)].join("\n");
+  const propMeta = useMemo(() => withRefs(tabProps, savedRefs.split("\n")), [tabProps, savedRefs]);
   const metaByName = useMemo(() => Object.fromEntries(propMeta.map((m) => [m.ref, m])), [propMeta]);
   const views = viewsFor("list", cls);
   const view = views.find((v) => v.id === state.view) ?? views[0];
@@ -103,7 +106,7 @@ export function CollectionPanel() {
                 Highlight &amp; filter{nRules ? ` (${nRules})` : ""} ▾
               </button>
               {popover === "rules" && (
-                <RulesEditor rules={rules} meta={propMeta} onChange={(r: Rule[]) => update({ rules: r })} onClose={() => setPopover(null)} />
+                <RulesEditor cls={cls} rules={rules} meta={propMeta} onChange={(r: Rule[]) => update({ rules: r })} onClose={() => setPopover(null)} />
               )}
             </div>
             {view.id === "tiles" && (
@@ -148,6 +151,7 @@ export function CollectionPanel() {
                           </PropHover>
                         ))}
                       </div>
+                      <AddInstance cls={cls} />
                     </div>
                   )}
                 </div>

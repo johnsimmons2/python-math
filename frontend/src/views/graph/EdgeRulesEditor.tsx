@@ -106,7 +106,7 @@ export function EdgeRulesEditor({
       </div>
       <div className="formula-help muted small">
         <b>A</b> and <b>B</b> are two objects; <code>A.prop</code> is a property (e.g. <code>A.digit_sum</code>),{" "}
-        <code>A.index</code> its position in the list. Operators: <code>+ - * / // mod ^ !</code>, <code>== != &lt; &lt;= &gt; &gt;=</code>,{" "}
+        <code>A.mod(m=6)</code> one with parameters, <code>A.index</code> its position in the list. Arithmetic is exact (<code>A / B == 3/2</code>). Operators: <code>+ - * / // mod ^ !</code>, <code>== != &lt; &lt;= &gt; &gt;=</code>,{" "}
         <code>and or not</code>. Functions: {FUNCTION_NAMES.join(", ")}.
       </div>
     </div>

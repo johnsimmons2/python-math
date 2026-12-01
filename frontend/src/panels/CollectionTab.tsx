@@ -9,6 +9,7 @@ import {
 } from "dockview-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useApp } from "../api/live";
+import { setTabDomains } from "../api/instances";
 import { currentName } from "../api/props";
 import { api } from "../api/client";
 import { migrateRules } from "../views/rules";
@@ -51,6 +52,11 @@ export function CollectionTab(props: IDockviewPanelProps<CollectionParams>) {
     },
     [props.api],
   );
+
+  // this tab's instances of parameterized properties, for every picker and view in it
+  const domainsKey = JSON.stringify(params.domains ?? {});
+  useEffect(() => setTabDomains(tabId, params.spec.cls ?? "integer", params.domains ?? {}), [tabId, domainsKey]);
+  useEffect(() => () => setTabDomains(tabId, "", null), [tabId]);
 
   // keep property references valid when a tab formula is applied to all (renamed) or deleted
   const meta = useApp((st) => st.meta);

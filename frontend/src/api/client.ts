@@ -1,3 +1,4 @@
+import type { Expansion } from "./instances";
 import type { Item, Wire } from "./wire";
 
 export class ApiError extends Error {
@@ -149,6 +150,8 @@ export type PropMeta = {
   kind: string;
   hash: string;
   display?: string;
+  /** set on instances of a parameterized property: its parameter values */
+  instance?: Record<string, string>;
   source?: string | null;
   trajectory?: { sequence: string; param: string; label: string } | null; // iterated process: its steps as a sequence
 };
@@ -166,6 +169,8 @@ export type SequenceMeta = {
 };
 
 export type Meta = {
+  /** global instances: class -> property -> domains and what they expand to */
+  instances?: Record<string, Record<string, Expansion & { domains: Record<string, string> }>>;
   classes: Record<string, { name: string; label: string; description: string }>;
   props: Record<string, PropMeta[]>;
   sequences: SequenceMeta[];
@@ -230,6 +235,10 @@ export const api = {
   debug: (kind: string, seconds?: number) => req("POST", `/api/debug/${kind}${seconds ? `?seconds=${seconds}` : ""}`),
   settings: () => req<unknown>("GET", "/api/settings"),
   putSettings: (s: Record<string, any>) => req<unknown>("PUT", "/api/settings", s),
+  expandInstances: (cls: string, items: { prop: string; domains: Record<string, string> }[]) =>
+    req<{ results: Expansion[] }>("POST", "/api/instances/expand", { cls, items }),
+  putInstances: (cls: string, prop: string, domains: Record<string, string>, merge = false) =>
+    req<Expansion & { domains: Record<string, string> }>("PUT", `/api/instances/${cls}/${prop}`, { domains, merge }),
   domainPreview: (body: { cls: string; prop: string; param?: string; text: string }) =>
     req<DomainPreview>("POST", "/api/domain/preview", body),
   workspace: (id: string) => req<{ id: string; name: string; state: any }>("GET", `/api/workspace/${id}`),

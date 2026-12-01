@@ -53,7 +53,8 @@ export function GraphView({ cls, rows, selectedId, onSelect }: ViewProps) {
   const tabProps = useTabProps(cls, tabId);
   // connection formulas use the names you see (A.mod4); map them to value keys: the internal name
   // of a tab formula, or the default instance of a parameterized property
-  const refOf = useMemo(() => new Map(tabProps.map((m) => [displayOf(m), m.ref])), [tabProps]);
+  const refOf = useMemo(() => new Map(tabProps.filter((m) => !m.instance).map((m) => [displayOf(m), m.ref])), [tabProps]);
+  const paramsOf = useMemo(() => new Map(tabProps.filter((m) => !m.instance).map((m) => [displayOf(m), m.params])), [tabProps]);
   const keyOf = (p: string) => refOf.get(p) ?? p;
   const epoch = useSettings((s) => s.epoch);
   const known = useMemo(() => new Set(refOf.keys()), [refOf]);
@@ -73,18 +74,22 @@ export function GraphView({ cls, rows, selectedId, onSelect }: ViewProps) {
     const errors: Record<string, string> = {};
     for (const r of settings.rules) {
       if (!r.enabled) continue;
-      const c = compileRule(r, known);
+      const c = compileRule(r, known, paramsOf);
       if (c instanceof Error) errors[r.id] = c.message;
       else ok.push({ rule: r, compiled: c });
     }
     return { ok, errors };
-  }, [JSON.stringify(settings.rules), known]);
+  }, [JSON.stringify(settings.rules), known, paramsOf]);
+  const [loadError, setLoadError] = useState<string | null>(null); // e.g. a parameter the server rejects
   const needed = useMemo(() => [...new Set(compiled.ok.flatMap((c) => [...c.compiled.props]))].sort(), [compiled]);
 
   useEffect(() => {
     if (!needed.length || !nodes.length) return;
     const ids = nodes.map((r) => r.item.id);
-    requestValues(cls, ids, needed.map(keyOf), { pool: ids.length > 200 ? "batch" : "interactive", owner: tabId }).catch(() => {});
+    setLoadError(null);
+    requestValues(cls, ids, needed.map(keyOf), { pool: ids.length > 200 ? "batch" : "interactive", owner: tabId }).catch((e) =>
+      setLoadError(e.message),
+    );
   }, [needed.map(keyOf).join(), idsKey, epoch]);
 
   let missing = 0;
@@ -482,7 +487,9 @@ export function GraphView({ cls, rows, selectedId, onSelect }: ViewProps) {
           )}
         </div>
         <span className="muted small">
-          {!ready
+          {!ready && loadError
+            ? `⚠ ${loadError}`
+            : !ready
             ? `loading properties… ${missing.toLocaleString()} values to go`
             : progress !== null
               ? `computing connections ${Math.round(progress * 100)}%`

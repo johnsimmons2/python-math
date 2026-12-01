@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { PropMeta } from "../api/client";
+import { AddInstance } from "./InstanceEditor";
 import { needsValue, newRule, OP_LABELS, opsFor, parseValueText, RULE_COLORS, ruleValid, type Rule, type RuleStyle } from "../views/rules";
 
 const STYLE_KEYS: { key: keyof RuleStyle; label: string; title: string }[] = [
@@ -31,11 +32,13 @@ function StyleToggle({ rule, k, onChange }: { rule: Rule; k: (typeof STYLE_KEYS)
 }
 
 export function RulesEditor({
+  cls,
   rules,
   meta,
   onChange,
   onClose,
 }: {
+  cls: string;
   rules: Rule[];
   meta: PropMeta[];
   onChange: (rules: Rule[]) => void;
@@ -141,6 +144,7 @@ export function RulesEditor({
       </div>
       <div className="rules-foot">
         <button onClick={() => onChange([...rules, newRule(meta, rules.length)])}>+ Add rule</button>
+        <AddInstance cls={cls} />
         {rules.length > 0 && (
           <button className="link" onClick={() => onChange([])}>
             clear all

@@ -529,3 +529,22 @@ label.inline { display: flex; gap: 6px; align-items: center; color: var(--muted)
 .steps-btn { margin-left: 8px; font-size: 11.5px; }
 .traj-open { margin-bottom: 8px; }
 .traj-open .traj-start { width: 200px; }
+
+/* ---------------------------------------------------------------- parameterized properties */
+.twist { border: none; background: none; padding: 0 4px 0 0; color: var(--muted); font-size: 11px; }
+.twist:hover { color: var(--accent); }
+.param-more { margin-left: 8px; font-size: 11.5px; }
+.param-body { margin: 2px 0 8px 14px; padding: 6px 10px; border-left: 2px solid var(--accent-2); background: var(--bg); max-height: 320px; overflow: auto; }
+.param-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.param-table td { padding: 2px 8px 2px 0; border-bottom: 1px dashed rgba(34, 50, 75, 0.6); vertical-align: top; }
+.param-table td:first-child { font-family: var(--mono); color: var(--muted); white-space: nowrap; }
+.param-table tr:hover { background: var(--panel-2); }
+.param-actions { margin-top: 6px; }
+.param-actions .link { padding-left: 0; text-align: left; }
+.inst-editor { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; padding: 8px; border: 1px solid var(--accent-2); border-radius: 6px; background: var(--panel-2); min-width: 220px; }
+.inst-editor label { display: flex; flex-direction: column; gap: 3px; }
+.inst-editor input { font-family: var(--mono); color: var(--text); min-width: 0; }
+.inst-editor input[aria-invalid="true"] { border-color: var(--error); }
+.inst-preview { min-height: 18px; overflow-wrap: anywhere; }
+.add-instance { padding: 6px 12px; max-width: 360px; }
+.rules-foot .add-instance, .stats-controls .add-instance { padding: 0; }

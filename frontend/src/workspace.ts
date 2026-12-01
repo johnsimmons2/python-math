@@ -1,6 +1,7 @@
 // Holds the dockview API and helpers to open panels; persists the layout to the backend.
 import type { DockviewApi } from "dockview-react";
 import { api, type CollectionSpec, type Metric } from "./api/client";
+import type { Domains } from "./api/instances";
 import type { Item } from "./api/wire";
 import { shortText } from "./api/wire";
 import type { Rule } from "./views/rules";
@@ -59,6 +60,7 @@ export type CollectionParams = {
   tileLayout?: "grid" | "row";
   statsScope?: { scope: "page" | "all"; sample: number };
   graph?: Partial<GraphSettings>;
+  domains?: Domains; // this tab's instances of parameterized properties
   tableCols?: string[]; // table view columns (property names)
   metrics?: Metric[]; // tab metrics shown under the toolbar
   inner?: any; // serialized inner dock layout (list view + inspector sub-tabs)

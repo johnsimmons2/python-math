@@ -8,6 +8,7 @@ import { useSetting, useSettings } from "../api/settings";
 import { isError, type Wire } from "../api/wire";
 import { IntView, ValueView } from "../components/NumberView";
 import { SubsetDialog } from "../components/SubsetDialog";
+import { ParamRow } from "../components/ParamRow";
 import { PropHover } from "../components/PropLabel";
 import { openCollection, openOptions, type InspectorParams } from "../workspace";
 
@@ -64,6 +65,11 @@ export function InspectorPanel(props: IDockviewPanelProps<InspectorParams>) {
   const [open, setOpen] = useState<string | null>(null);
   const [subset, setSubset] = useState<{ meta: PropMeta; value: Wire } | null>(null);
 
+  const instancesOf = useMemo(() => {
+    const m = new Map<string, PropMeta[]>();
+    for (const p of visible) if (p.instance) m.set(p.name, [...(m.get(p.name) ?? []), p]);
+    return m;
+  }, [visible]);
   const visibleKey = visible.map((p) => p.ref + p.hash).join(",");
   useEffect(() => {
     requestValues(cls, [item.id], visible.map((p) => p.ref), { owner: props.api.id }).catch(() => {});
@@ -75,6 +81,7 @@ export function InspectorPanel(props: IDockviewPanelProps<InspectorParams>) {
     const f = filter.toLowerCase();
     const order = (p: PropMeta) => (p.group === "Tab formulas" ? 0 : p.group === "Formulas" ? 1 : 2);
     for (const p of [...visible].sort((a, b) => order(a) - order(b))) {
+      if (p.instance) continue; // shown under its property's row
       if (f && !p.label.toLowerCase().includes(f) && !p.name.includes(f)) continue;
       if (!g.has(p.group)) g.set(p.group, []);
       g.get(p.group)!.push(p);
@@ -140,14 +147,30 @@ export function InspectorPanel(props: IDockviewPanelProps<InspectorParams>) {
           />
         )}
         {groups.map(([group, ps]) => {
-          const flags = ps.filter((p) => p.result_type === "bool");
-          const rows = ps.filter((p) => p.result_type !== "bool");
+          const flags = ps.filter((p) => p.result_type === "bool" && !p.params.length);
+          const rows = ps.filter((p) => p.result_type !== "bool" || p.params.length > 0);
           const openFlag = flags.find((f) => f.ref === open);
           return (
             <section key={group}>
               <h4>{group}</h4>
               {rows.map((p) => {
                 const v = rec?.[p.ref];
+                if (p.params.length)
+                  return (
+                    <div key={p.name}>
+                      <ParamRow
+                        base={p}
+                        instances={instancesOf.get(p.name) ?? []}
+                        rec={rec}
+                        detailsOpen={open}
+                        onEnter={enter}
+                        onLeave={leave}
+                        onClick={click}
+                        onRetry={retry}
+                      />
+                      {open === p.ref && <Details p={p} onEdit={() => setEditing(p)} />}
+                    </div>
+                  );
                 return (
                   <div key={p.ref}>
                     <PropHover
