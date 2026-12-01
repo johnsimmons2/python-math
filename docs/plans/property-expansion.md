@@ -321,7 +321,7 @@ Columns: result type · cost · parameters · OEIS reference to check. "fact." m
 - `zeckendorf` (Fibonacci digits) · A014417
 
 **M6. Dynamics (guarded and ticking, like Collatz steps)**
-- `collatz_peak` · A025586; `collatz_stopping_time` · A126241
+- `collatz_peak` · A025586; `collatz_stopping_time` · A102419
 - `aliquot_kind(max_steps, max_term_digits)`. Both defaults come from **Options → Iteration limits** (500 steps, 60 digits).
   - Results: terminating, perfect, amicable, sociable, or **unknown**, reported with where it stopped ("still running after 500 steps; term has 61 digits").
   - The limits are needed because every step factors the current term, and open cases like 276 (one of the "Lehmer five": 276, 552, 564, 660, 966) grow past 100 digits, where factoring takes minutes to hours.

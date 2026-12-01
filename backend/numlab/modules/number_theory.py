@@ -37,6 +37,15 @@ SEMIPERFECT_MAX = setting("guards.semiperfect_max_n", "int", 10**8, min=1, max=1
                           description="The subset-sum check for semiperfect (and so weird) numbers runs for n up to this value; it needs about n bits of memory.")
 
 
+COLLATZ_STEPS = setting("limits.collatz_max_steps", "int", 10_000_000, min=1, max=10**10, unit="steps", label="Collatz: max steps",
+                        description="Collatz trajectories are followed for at most this many steps.")
+
+
+def collatz_limit(steps: int):
+    if steps > COLLATZ_STEPS.value:
+        raise LimitError(f"more than {COLLATZ_STEPS.value:,} Collatz steps (Options → Iteration limits → Collatz: max steps)")
+
+
 def _limit(what: str, cap: int, label: str):
     raise LimitError(f"{what}; the limit is {cap:,} (Options → Size guards → {label})")
 
@@ -430,6 +439,7 @@ def collatz_steps(n, p):
     while n != 1:
         n = n >> 1 if n % 2 == 0 else 3 * n + 1
         steps += 1
+        collatz_limit(steps)
         t()
     return steps
 

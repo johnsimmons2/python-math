@@ -159,6 +159,7 @@ export function InspectorPanel(props: IDockviewPanelProps<InspectorParams>) {
                   return (
                     <div key={p.name}>
                       <ParamRow
+                        id={item.id}
                         base={p}
                         instances={instancesOf.get(p.name) ?? []}
                         rec={rec}
@@ -203,7 +204,7 @@ export function InspectorPanel(props: IDockviewPanelProps<InspectorParams>) {
                           </button>
                         )}
                         {isError(v) && v.kind === "limit" && (
-                          <button className="link" onClick={() => openOptions("size guards")}>
+                          <button className="link" onClick={() => openOptions(v.$error.includes("Iteration limits") ? "iteration limits" : "size guards")}>
                             Options
                           </button>
                         )}

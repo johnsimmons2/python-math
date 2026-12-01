@@ -104,7 +104,7 @@ def test_domain_preview(client):
 def test_settings_api(client):
     s = client.get("/api/settings").json()
     names = [sec["name"] for sec in s["sections"]]
-    assert names[:2] == ["engine", "guards"] and "params" in names and "display" in names
+    assert names[:3] == ["engine", "limits", "guards"] and "params" in names and "display" in names
     eng = {x["key"]: x for x in s["sections"][0]["settings"]}
     assert eng["engine.batch_workers"]["restart"] is True
     assert s["values"]["engine.inactivity_timeout"] == 5  # test override

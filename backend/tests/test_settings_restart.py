@@ -33,4 +33,4 @@ def test_every_setting_is_declared_at_startup():
     code = ("import numlab.api.app; from numlab.modules import load_all; load_all(); from numlab.core import settings as s;"
             "print(' '.join(x['name'] for x in s.schema()))")
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.split()
-    assert out == ["engine", "guards", "params", "display"]
+    assert out == ["engine", "limits", "guards", "params", "display"]

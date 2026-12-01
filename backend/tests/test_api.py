@@ -297,3 +297,26 @@ def test_trajectories(client):
     assert t[0] == 1000 and t[1] == 400 and t[-1] == 1 and len(t) == 10
     assert items("aliquot", 220) == [220, 284, 220]  # amicable pair: stops when it repeats
     assert items("aliquot", 12) == [12, 16, 15, 9, 4, 3, 1, 0]
+    assert items("digit_product_chain", 77) == [77, 49, 36, 18, 8]
+
+
+def test_aliquot_sequence_limits(client):
+    def describe(**params):
+        return client.post("/api/collections/describe", json={"spec": {"kind": "sequence", "name": "aliquot", "params": params}})
+
+    # the Options defaults are written into the spec, so a cached path never outlives a changed limit
+    d = describe(start=276).json()
+    assert d["spec"]["params"] == {"start": 276, "max_steps": 500, "max_term_digits": 60}
+    assert d["title"] == "Aliquot sequence (276)"
+    client.put("/api/settings", json={"limits.aliquot_max_steps": 7})
+    try:
+        d7 = describe(start=276, max_steps="").json()
+        assert d7["spec"]["params"]["max_steps"] == 7 and d7["length"] == 8  # stops at the limit, keeping what it has
+        seqs = {s["name"]: s for s in client.get("/api/meta").json()["sequences"]}
+        assert [p["default"] for p in seqs["aliquot"]["params"]] == [220, 7, 60]
+        props = {p["name"]: p for p in client.get("/api/meta").json()["props"]["integer"]}
+        assert props["aliquot_kind"]["ref"] == "aliquot_kind(max_steps=7,max_term_digits=60)"
+    finally:
+        client.put("/api/settings", json={"limits.aliquot_max_steps": None})
+    assert describe(start=276, max_steps=3).json()["title"] == "Aliquot sequence (276, 3)"
+    assert describe(start=276, max_term_digits=10**9).status_code == 422

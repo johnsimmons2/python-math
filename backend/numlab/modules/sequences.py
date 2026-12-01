@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import gmpy2
 
-from numlab.core.registry import GuardError, SequenceDef, SequenceParam, sequence
+from numlab.core.registry import GuardError, SequenceDef, SequenceParam, sequence, setting
 from numlab.engine.context import Ticker
+from numlab.modules.arith_digits import digit_product_of
+from numlab.modules.arith_dynamics import aliquot_path
+from numlab.modules.number_theory import collatz_limit
 
 COUNT = SequenceParam("count", "Number of terms", "int", 1000)
 
@@ -75,9 +78,8 @@ def _collatz(params, ctx=None):
     while n != 1:
         n = n >> 1 if n % 2 == 0 else 3 * n + 1
         out.append(n)
+        collatz_limit(len(out) - 1)
         t()
-        if len(out) > 10_000_000:
-            raise GuardError("trajectory longer than 10 million steps")
     return out
 
 
@@ -125,18 +127,6 @@ def _phi(n):
     return out
 
 
-def _aliquot(n):
-    import flint
-
-    if n <= 1:
-        return 0
-    s = 1
-    for q, e in flint.fmpz(n).factor():
-        q, e = int(q), int(e)
-        s *= (q ** (e + 1) - 1) // (q - 1)
-    return s - n
-
-
 def _positive_start(params):
     if int(params.get("start") or 0) < 1:
         raise GuardError("start must be a positive integer")
@@ -154,9 +144,25 @@ sequence(SequenceDef(
     params=[SequenceParam("start", "Start", "int", 1000)],
     generate=lambda p, ctx=None: (_positive_start(p), _chain(p, _phi, lambda n: n == 1))[1],
 ))
+def _aliquot_terms(p, ctx=None):
+    _positive_start(p)
+    return list(aliquot_path(int(p["start"]), int(p["max_steps"]), int(p["max_term_digits"]))[0])
+
+
+sequence(SequenceDef(
+    name="digit_product_chain", label="Digit-product chain", cls="integer",
+    description="n, the product of its digits, that number's digit product, … down to one digit",
+    params=[SequenceParam("start", "Start", "int", 277777788888899)],
+    generate=lambda p, ctx=None: (_positive_start(p), _chain(p, digit_product_of, lambda n: n < 10))[1],
+))
 sequence(SequenceDef(
     name="aliquot", label="Aliquot sequence", cls="integer",
-    description="n, s(n), s(s(n)), … where s is the sum of proper divisors; stops at 0 or when it repeats (perfect, amicable, sociable). Some starts (e.g. 276) grow for a very long time; the watchdog stops runaway ones.",
-    params=[SequenceParam("start", "Start", "int", 220)],
-    generate=lambda p, ctx=None: (_positive_start(p), _chain(p, _aliquot, lambda n: n == 0, limit=2000))[1],
+    description="n, s(n), s(s(n)), … where s is the sum of proper divisors; ends at 0 or when a term repeats (perfect, amicable, sociable). "
+                "Some starts (e.g. 276) are not known to end: the list stops at the last term within the limits (defaults in Options → Iteration limits).",
+    params=[
+        SequenceParam("start", "Start", "int", 220),
+        SequenceParam("max_steps", "Max steps", "int", setting("limits.aliquot_max_steps")),
+        SequenceParam("max_term_digits", "Max digits per term", "int", setting("limits.aliquot_max_term_digits")),
+    ],
+    generate=_aliquot_terms,
 ))

@@ -327,14 +327,17 @@ class CollectionService:
                 raise UserError(f"unknown sequence {name!r}")
             params = {}
             for p in seq.params:
-                v = (spec.get("params") or {}).get(p.name, p.default)
+                v = (spec.get("params") or {}).get(p.name, p.effective_default())
                 if v in ("", None):
-                    v = None
+                    v = p.effective_default() if p.follows_setting else None
                 elif p.type == "int":
                     try:
                         v = int(v)
                     except (TypeError, ValueError):
                         raise UserError(f"{p.label} must be an integer") from None
+                    if p.follows_setting and not (p.default.definition.min <= v <= p.default.definition.max):
+                        d = p.default.definition
+                        raise UserError(f"{p.label} must be from {d.min:,} to {d.max:,}")
                 params[p.name] = v
             if seq.special == "primes":
                 if params.get("count"):
@@ -409,7 +412,9 @@ class CollectionService:
         if seq.special == "primes":
             return f"Primes ≤ {p['upto']:,}" if p.get("upto") else f"First {p['count']:,} primes"
         if seq.generate:
-            return f"{seq.label} ({', '.join(f'{v}' for v in p.values() if v is not None)})"
+            follows = {q.name: q.effective_default() for q in seq.params if q.follows_setting}
+            shown = [f"{v}" for k, v in p.items() if v is not None and follows.get(k) != v]
+            return f"{seq.label} ({', '.join(shown)})"
         return f"{seq.label} ×{p['count']:,}"
 
     # -------------------------------------------------------------- jobs

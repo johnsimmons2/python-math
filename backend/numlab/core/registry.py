@@ -288,8 +288,15 @@ class SequenceParam:
     name: str
     label: str
     type: str = "int"  # int | str
-    default: Any = None
+    default: Any = None  # or setting("key") to follow an Options value
     description: str = ""
+
+    @property
+    def follows_setting(self) -> bool:
+        return isinstance(self.default, SettingRef)
+
+    def effective_default(self):
+        return self.default.value if self.follows_setting else self.default
 
 
 @dataclass
@@ -311,7 +318,7 @@ class SequenceDef:
             "label": self.label,
             "cls": self.cls,
             "description": self.description,
-            "params": [p.__dict__ for p in self.params],
+            "params": [{**p.__dict__, "default": p.effective_default()} for p in self.params],
         }
 
 

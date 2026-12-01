@@ -7,12 +7,13 @@ import { useInstances, expansionKey } from "../api/instances";
 import { useApp } from "../api/live";
 import { isError, type Wire } from "../api/wire";
 import { TabContext } from "../panels/tabContext";
-import { openOptions } from "../workspace";
+import { openCollection, openOptions } from "../workspace";
 import { InstanceEditor } from "./InstanceEditor";
 import { ValueView } from "./NumberView";
 import { PropHover } from "./PropLabel";
 
 export function ParamRow({
+  id,
   base,
   instances,
   rec,
@@ -22,6 +23,7 @@ export function ParamRow({
   onClick,
   onRetry,
 }: {
+  id: string; // the inspected object
   base: PropMeta;
   instances: PropMeta[];
   rec: Record<string, Wire> | undefined;
@@ -57,13 +59,27 @@ export function ParamRow({
     }
   };
 
+  const sequences = useApp((s) => s.meta?.sequences);
+  /** Open the steps behind a value; limits given in the row (e.g. max_steps) apply to the sequence too. */
+  const openSteps = (p: PropMeta) => {
+    const t = p.trajectory!;
+    const accepts = new Set(sequences?.find((s) => s.name === t.sequence)?.params.map((q) => q.name));
+    const limits = Object.fromEntries(Object.entries(p.instance ?? {}).filter(([k]) => accepts.has(k)));
+    openCollection({ kind: "sequence", name: t.sequence, params: { ...limits, [t.param]: id } }, `${t.label} from ${id}`);
+  };
+
   const value = (p: PropMeta) => {
     const v = rec?.[p.ref];
     return (
       <>
         <ValueView w={v} type={p.result_type} prop={p.ref} />
+        {p.trajectory && v !== undefined && !isError(v) && !id.startsWith("h:") && (
+          <button className="link steps-btn" title={`Open the ${p.trajectory.label} of ${id} as a new tab`} onClick={() => openSteps(p)}>
+            steps ↗
+          </button>
+        )}
         {isError(v) && v.kind === "limit" && (
-          <button className="link" onClick={() => openOptions("size guards")}>
+          <button className="link" onClick={() => openOptions(v.$error.includes("Iteration limits") ? "iteration limits" : "size guards")}>
             Options
           </button>
         )}
