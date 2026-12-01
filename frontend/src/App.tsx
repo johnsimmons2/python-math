@@ -1,11 +1,13 @@
 import { DockviewReact, themeAbyss, type DockviewReadyEvent, type IDockviewHeaderActionsProps } from "dockview-react";
 import { useEffect } from "react";
 import { api } from "./api/client";
+import { loadSettings } from "./api/settings";
 import { connectLive, useApp } from "./api/live";
 import { guarded } from "./components/ErrorBoundary";
 import { JobsBar } from "./components/JobsBar";
 import { CollectionTab } from "./panels/CollectionTab";
 import { CompareTab } from "./panels/CompareTab";
+import { OptionsTab } from "./panels/OptionsTab";
 import { PropDocTab } from "./panels/PropDocTab";
 import { PropExplorer } from "./panels/PropExplorer";
 import { InspectorPanel } from "./panels/InspectorPanel";
@@ -18,6 +20,7 @@ const components = {
   collection: guarded(CollectionTab, "collection tab"),
   inspector: guarded(InspectorPanel, "inspector"),
   compare: guarded(CompareTab, "comparison"),
+  options: guarded(OptionsTab, "options"),
   propdoc: guarded(PropDocTab, "property page"),
   propexplorer: guarded(PropExplorer, "properties explorer"),
 };
@@ -75,6 +78,7 @@ export function App() {
   useEffect(() => {
     connectLive();
     api.meta().then(useApp.getState().setMeta);
+    loadSettings().catch(() => {});
   }, []);
 
   const onReady = async (e: DockviewReadyEvent) => {

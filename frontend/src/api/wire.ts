@@ -10,6 +10,9 @@ export type BigSummary = {
   bits: number;
 };
 
+/** Exact rational; `approx` is computed on the server (a string beyond float range). */
+export type Frac = { $frac: { n: Wire; d: Wire; approx: number | string } };
+
 export type WireError = { $error: string; kind: string };
 
 export type Wire =
@@ -20,6 +23,7 @@ export type Wire =
   | { $int: string }
   | { $big: BigSummary }
   | { $float: string }
+  | Frac
   | WireError
   | Wire[]
   | { [k: string]: Wire };
@@ -31,6 +35,25 @@ export const isObj = (w: Wire): w is { [k: string]: Wire } =>
 export const isError = (w: Wire | undefined): w is WireError => !!w && isObj(w) && "$error" in w;
 export const isIntStr = (w: Wire): w is { $int: string } => isObj(w) && "$int" in w;
 export const isBig = (w: Wire): w is { $big: BigSummary } => isObj(w) && "$big" in w;
+
+export const isFrac = (w: Wire | undefined): w is Frac => !!w && isObj(w) && "$frac" in w;
+
+/** Decimal text of an exact rational, to `digits` significant digits. */
+export function fracDecimal(w: Frac, digits = 10): string {
+  const a = w.$frac.approx;
+  const s = typeof a === "number" ? String(+a.toPrecision(digits)) : a;
+  const m = /^(.*)e([+-]?\d+)$/.exec(s);
+  return (m ? `${m[1]} × 10${sup(m[2].replace("+", ""))}` : s).replace(/^-/, "−");
+}
+
+/** Numerator and denominator (> 0) of an exact number; null if not exact or too large to be inline. */
+export function toFrac(w: Wire): [bigint, bigint] | null {
+  const b = toBigInt(w);
+  if (b !== null) return [b, 1n];
+  if (!isFrac(w)) return null;
+  const n = toBigInt(w.$frac.n), d = toBigInt(w.$frac.d);
+  return n !== null && d !== null ? [n, d] : null;
+}
 
 /** Exact BigInt for integer wire values; null for huge (summarized) or non-integers. */
 export function toBigInt(w: Wire): bigint | null {
@@ -62,6 +85,7 @@ export function shortText(w: Wire, max = 12): string {
     if (!d.partial && d.count <= max) return sign + d.digits;
     return `${sign}${d.digits[0]}.${d.digits.slice(1, 4)}e${d.count - 1}`;
   }
+  if (isFrac(w)) return fracDecimal(w, Math.max(3, Math.min(max, 12)));
   if (typeof w === "number") return String(+w.toPrecision(8));
   if (typeof w === "boolean") return w ? "true" : "false";
   if (w === null) return "—";

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, type CollectionSpec, type NumericSummary, type PropMeta, type PropStats, type Stats } from "../api/client";
-import { shortText, type Wire } from "../api/wire";
+import { isFrac, shortText, type Wire } from "../api/wire";
 import { BarChart, fmt, ScatterChart, type Bar } from "../components/Charts";
+import { FracView } from "../components/FracView";
 import { IntView } from "../components/NumberView";
 import { PropHover, PropLabel } from "../components/PropLabel";
 import { GroupTable } from "./GroupTable";
@@ -22,8 +23,9 @@ function histBars(n: NumericSummary): Bar[] {
   }));
 }
 
-function NumCell({ w }: { w: Wire | undefined }) {
+function NumCell({ w, prop }: { w: Wire | undefined; prop: string }) {
   if (w === undefined || w === null) return <span className="muted">—</span>;
+  if (isFrac(w)) return <FracView w={w} prop={prop} />;
   if (typeof w === "number" && !Number.isInteger(w)) return <span className="num">{fmt(w)}</span>;
   return <IntView w={w} inline={14} />;
 }
@@ -53,7 +55,7 @@ export function StatsView({
   const [selected, setSelected] = useState<string>("__x");
   const [mode, setMode] = useState<Mode>("hist");
 
-  const props = useMemo(() => meta.filter((m) => !skipExpensive || m.cost !== "expensive").map((m) => m.name), [meta, skipExpensive]);
+  const props = useMemo(() => meta.filter((m) => !skipExpensive || m.cost !== "expensive").map((m) => m.ref), [meta, skipExpensive]);
   const specKey = JSON.stringify(spec);
   const run = () => {
     setLoading(true);
@@ -71,7 +73,7 @@ export function StatsView({
     onScope(s);
   };
 
-  const byName = Object.fromEntries(meta.map((m) => [m.name, m]));
+  const byName = Object.fromEntries(meta.map((m) => [m.ref, m]));
   const groups = { bool: [] as string[], num: [] as string[], cat: [] as string[] };
   if (stats)
     for (const p of props) {
@@ -141,13 +143,13 @@ export function StatsView({
             <div>
               <div className="k">range of values</div>
               <div className="v">
-                <NumCell w={stats.range.min} /> … <NumCell w={stats.range.max} />
+                <NumCell prop="value" w={stats.range.min} /> … <NumCell prop="value" w={stats.range.max} />
               </div>
             </div>
             <div>
               <div className="k">median / mean</div>
               <div className="v">
-                <NumCell w={stats.x.median} /> / <NumCell w={stats.x.mean} />
+                <NumCell prop="value" w={stats.x.median} /> / <NumCell prop="value" w={stats.x.mean} />
               </div>
             </div>
             <div>
@@ -199,10 +201,10 @@ export function StatsView({
               <tbody>
                 <tr className={selected === "__x" ? "sel" : ""} onClick={() => pick("__x")}>
                   <td><b>value itself</b></td>
-                  <td><NumCell w={stats.x.min} /></td>
-                  <td><NumCell w={stats.x.median} /></td>
-                  <td><NumCell w={stats.x.mean} /></td>
-                  <td><NumCell w={stats.x.max} /></td>
+                  <td><NumCell prop="value" w={stats.x.min} /></td>
+                  <td><NumCell prop="value" w={stats.x.median} /></td>
+                  <td><NumCell prop="value" w={stats.x.mean} /></td>
+                  <td><NumCell prop="value" w={stats.x.max} /></td>
                   <td>{stats.x.std != null ? fmt(stats.x.std) : "—"}</td>
                   <td>{stats.x.distinct?.toLocaleString()}</td>
                   <td>0</td>
@@ -213,10 +215,10 @@ export function StatsView({
                   return (
                     <PropHover as="tr" cls={(spec.cls as string) ?? "integer"} name={p} key={p} className={selected === p ? "sel" : ""} onClick={() => pick(p)}>
                       <td><span className="prop-label">{byName[p]?.label}</span>{s.numeric_of && <span className="muted small"> ({s.numeric_of})</span>}</td>
-                      <td><NumCell w={n.min} /></td>
-                      <td><NumCell w={n.median} /></td>
-                      <td><NumCell w={n.mean} /></td>
-                      <td><NumCell w={n.max} /></td>
+                      <td><NumCell prop={p} w={n.min} /></td>
+                      <td><NumCell prop={p} w={n.median} /></td>
+                      <td><NumCell prop={p} w={n.mean} /></td>
+                      <td><NumCell prop={p} w={n.max} /></td>
                       <td>{n.std != null ? fmt(n.std) : "—"}</td>
                       <td>{n.distinct?.toLocaleString()}</td>
                       <td>{s.errors ? s.errors.toLocaleString() : ""}</td>

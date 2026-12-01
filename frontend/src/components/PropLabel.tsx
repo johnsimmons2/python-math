@@ -1,12 +1,12 @@
-// A property name that, after hovering for 1.5 s, shows a Wikipedia-style preview card with the
+// A property name that, after hovering (1.5 s unless changed in Options), shows a Wikipedia-style preview card with the
 // property's summary, meaning and how it is calculated. "View" opens the full property page;
 // "Edit" opens it in edit mode.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { usePropDoc } from "../api/docs";
+import { settingValue } from "../api/settings";
 import { openPropDoc } from "../workspace";
 
-const HOVER_DELAY = 1500;
 let closeOthers: (() => void) | null = null; // only one card at a time
 
 function Card({ cls, name, anchor, onEnter, onLeave, onClose }: { cls: string; name: string; anchor: DOMRect; onEnter: () => void; onLeave: () => void; onClose: () => void }) {
@@ -65,6 +65,12 @@ function Card({ cls, name, anchor, onEnter, onLeave, onClose }: { cls: string; n
               + {doc.doc.extra!.length} more section{doc.doc.extra!.length === 1 ? "" : "s"} on the full page
             </div>
           )}
+          {doc.meta.params.length > 0 && (
+            <div className="card-sec">
+              <span className="muted small">Parameters · </span>
+              {doc.meta.params.map((q) => `${q.name}: ${q.label} (default ${q.default})`).join("; ")}
+            </div>
+          )}
           {doc.doc.notes && (
             <div className="card-sec clamp">
               <span className="muted small">Notes · </span>
@@ -114,7 +120,8 @@ type HoverProps = {
  * Any element (a whole row, cell or chip) that shows the property's explanation card after the
  * pointer rests anywhere on it for 1.5 s. Keeps the element's own mouse handlers working.
  */
-export function PropHover({ cls, name, as = "span", className, children, onMouseEnter, onMouseLeave, ...rest }: HoverProps) {
+export function PropHover({ cls, name: propRef, as = "span", className, children, onMouseEnter, onMouseLeave, ...rest }: HoverProps) {
+  const name = propRef && propRef.split("(")[0]; // docs are per property, not per instance
   const ref = useRef<HTMLElement>(null);
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const timer = useRef<number | undefined>(undefined);
@@ -135,7 +142,7 @@ export function PropHover({ cls, name, as = "span", className, children, onMouse
       closeOthers?.();
       closeOthers = close;
       setAnchor(ref.current.getBoundingClientRect());
-    }, HOVER_DELAY);
+    }, settingValue("display.hover_delay", 1.5) * 1000);
   };
   const leave = () => {
     window.clearTimeout(timer.current);

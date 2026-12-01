@@ -42,7 +42,7 @@ export function CollectionPanel() {
   }, [specKey, state.page, state.pageSize]);
 
   const propMeta = meta?.props[cls] ?? [];
-  const metaByName = useMemo(() => Object.fromEntries(propMeta.map((m) => [m.name, m])), [propMeta]);
+  const metaByName = useMemo(() => Object.fromEntries(propMeta.map((m) => [m.ref, m])), [propMeta]);
   const views = viewsFor("list", cls);
   const view = views.find((v) => v.id === state.view) ?? views[0];
   const rules = state.rules ?? [];
@@ -132,13 +132,13 @@ export function CollectionPanel() {
                       </div>
                       <div className="props-pop-list">
                         {propMeta.map((m) => (
-                          <PropHover as="label" cls={cls} name={m.name} key={m.name}>
+                          <PropHover as="label" cls={cls} name={m.name} key={m.ref}>
                             <input
                               type="checkbox"
-                              checked={tileProps.includes(m.name)}
+                              checked={tileProps.includes(m.ref)}
                               onChange={(e) =>
                                 update({
-                                  tileProps: e.target.checked ? [...tileProps, m.name] : tileProps.filter((x) => x !== m.name),
+                                  tileProps: e.target.checked ? [...tileProps, m.ref] : tileProps.filter((x) => x !== m.ref),
                                 })
                               }
                             />

@@ -34,6 +34,49 @@ function Header({ doc, cls, children }: { doc: PropDoc; cls: string; children: R
   );
 }
 
+const bound = (m: number | string) => {
+  const s = String(m);
+  return /^10{6,}$/.test(s) ? `10^${s.length - 1}` : s;
+};
+
+function Parameters({ doc }: { doc: PropDoc }) {
+  const ps = doc.meta.params;
+  if (!ps.length) return null;
+  return (
+    <section>
+      <h4>Parameters</h4>
+      <table className="stats-table">
+        <thead>
+          <tr>
+            <th>name</th><th>meaning</th><th>type</th><th>range</th><th>default</th>
+          </tr>
+        </thead>
+        <tbody>
+          {ps.map((q) => (
+            <tr key={q.name}>
+              <td><code>{q.name}</code></td>
+              <td>{q.description || q.label}</td>
+              <td>{q.prime ? "prime" : q.type === "int" ? "integer" : q.type}</td>
+              <td>
+                {q.choices
+                  ? q.choices.join(", ")
+                  : [q.min !== null && `≥ ${bound(q.min)}`, q.max !== null && `≤ ${bound(q.max)}`].filter(Boolean).join(", ") || "any"}
+              </td>
+              <td>
+                {q.default}
+                {q.setting && <span className="muted small"> (from Options)</span>}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="muted small">
+        Default instance: <code>{doc.meta.ref}</code> ({doc.meta.label}). Each choice of parameters is cached separately.
+      </div>
+    </section>
+  );
+}
+
 function Relationships({ doc, cls }: { doc: PropDoc; cls: string }) {
   const m = doc.meta;
   return (
@@ -118,6 +161,7 @@ export function ViewMode({ doc, cls, onEdit }: { doc: PropDoc; cls: string; onEd
             </a>
           </section>
         )}
+        <Parameters doc={doc} />
         <Relationships doc={doc} cls={cls} />
         <Definition doc={doc} />
       </div>

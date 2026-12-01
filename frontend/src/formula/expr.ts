@@ -1,7 +1,7 @@
 // Safe math-style formula compiler (no eval). Used by graph connection rules, where a formula is
 // evaluated for every pair of objects A and B, e.g. `B.collatz_steps < A.collatz_steps`.
 // Integers are exact (BigInt); `/` stays exact when it divides evenly, otherwise gives a float.
-import { isError, toBigInt, type Wire } from "../api/wire";
+import { isError, isFrac, toBigInt, type Wire } from "../api/wire";
 
 export type Val = bigint | number | boolean | string | Val[] | undefined;
 
@@ -22,6 +22,7 @@ export function toVal(w: Wire | undefined): Val {
   if (b !== null) return b;
   if (typeof w === "number" || typeof w === "boolean" || typeof w === "string") return w;
   if (Array.isArray(w)) return w.map(toVal);
+  if (isFrac(w)) return Number(w.$frac.approx); // exact rationals in formulas come with Milestone 3
   return undefined; // huge summarized ints and other shapes are not usable in formulas
 }
 

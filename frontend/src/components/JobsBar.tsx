@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, type Health, type JobInfo } from "../api/client";
 import { useApp } from "../api/live";
-import { onAutosavePaused, pauseAutosave, WORKSPACE_ID } from "../workspace";
+import { useSetting } from "../api/settings";
+import { onAutosavePaused, openOptions } from "../workspace";
 
 function elapsed(j: JobInfo) {
   const end = j.finished ?? Date.now() / 1000;
@@ -11,13 +12,11 @@ function elapsed(j: JobInfo) {
 
 export function JobsBar() {
   const jobs = useApp((s) => s.jobs);
+  const timeout = useSetting("engine.inactivity_timeout", 30);
   const connected = useApp((s) => s.connected);
   const [health, setHealth] = useState<Health | null>(null);
   const [open, setOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settings, setSettings] = useState<Record<string, any> | null>(null);
   const [, tick] = useState(0);
-  const [history, setHistory] = useState<{ hid: number; saved_at: number; titles: string[] }[]>([]);
   const [paused, setPaused] = useState<string | null>(null);
   useEffect(() => {
     const off = onAutosavePaused(setPaused);
@@ -41,14 +40,11 @@ export function JobsBar() {
   const active = list.filter((j) => j.state === "running" || j.state === "queued");
   const failed = list.filter((j) => j.state === "failed" && j.finished && Date.now() / 1000 - j.finished < 30);
 
-  const openSettings = async () => {
-    setSettingsOpen(!settingsOpen);
-    if (!settingsOpen) {
-      setSettings((await api.settings()).settings);
-      setHistory((await api.workspaceHistory(WORKSPACE_ID)).history);
-    }
-  };
-  const saveSetting = async (k: string, v: any) => setSettings((await api.putSettings({ [k]: v })).settings);
+  useEffect(() => {
+    const show = () => setOpen(true);
+    window.addEventListener("numlab:open-jobs", show);
+    return () => window.removeEventListener("numlab:open-jobs", show);
+  }, []);
 
   const pools = health?.pools ?? {};
   return (
@@ -59,7 +55,7 @@ export function JobsBar() {
             <b>Jobs</b>
             <span className="muted small">
               {" "}
-              · a job is stopped if it reports no progress for {settings?.inactivity_timeout ?? 30}s
+              · a job is stopped if it reports no progress for {timeout}s
             </span>
             <span className="spacer" />
             <button className="link" onClick={() => setOpen(false)}>
@@ -89,59 +85,6 @@ export function JobsBar() {
               </div>
             ))}
             {!list.length && <div className="muted">No jobs yet.</div>}
-          </div>
-        </div>
-      )}
-      {settingsOpen && settings && (
-        <div className="settings-pop">
-          <b>Engine settings</b>
-          <label>
-            Inactivity timeout (s)
-            <input
-              type="number"
-              defaultValue={settings.inactivity_timeout}
-              onBlur={(e) => saveSetting("inactivity_timeout", +e.target.value)}
-            />
-          </label>
-          <label>
-            Max runtime per job (s, 0 = none)
-            <input type="number" defaultValue={settings.max_runtime} onBlur={(e) => saveSetting("max_runtime", +e.target.value)} />
-          </label>
-          <label>
-            Worker memory cap (MB)
-            <input
-              type="number"
-              defaultValue={settings.max_worker_memory_mb}
-              onBlur={(e) => saveSetting("max_worker_memory_mb", +e.target.value)}
-            />
-          </label>
-          <div className="muted small">
-            Workers: {settings.interactive_workers} interactive + {settings.batch_workers} batch (change requires restart)
-          </div>
-          <b>Layout history</b>
-          <div className="history-list">
-            {history.length === 0 && <div className="muted small">No earlier layouts saved yet.</div>}
-            {history.slice(0, 12).map((h) => (
-              <div key={h.hid} className="history-row" title={h.titles.join(" · ")}>
-                <span>{new Date(h.saved_at * 1000).toLocaleString()}</span>
-                <span className="muted small">{h.titles.length} tabs</span>
-                <button
-                  className="link"
-                  onClick={async () => {
-                    pauseAutosave("restoring an earlier layout");
-                    await api.restoreWorkspace(WORKSPACE_ID, h.hid);
-                    location.reload();
-                  }}
-                >
-                  restore
-                </button>
-              </div>
-            ))}
-          </div>
-          <b>Watchdog tests</b>
-          <div className="row">
-            <button onClick={() => api.debug("hang").then(() => setOpen(true))}>Run a hung job</button>
-            <button onClick={() => api.debug("busy", 45).then(() => setOpen(true))}>Run a 45s job that reports progress</button>
           </div>
         </div>
       )}
@@ -178,7 +121,7 @@ export function JobsBar() {
             "Jobs"
           )}
         </button>
-        <button className="icon" onClick={openSettings} title="Engine settings">
+        <button className="icon" onClick={() => openOptions()} title="Options" aria-label="Options">
           ⚙
         </button>
       </div>

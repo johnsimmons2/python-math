@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import type { PropMeta } from "../api/client";
 import { useValuesVersion, values } from "../api/live";
-import { isError, shortText, type Wire } from "../api/wire";
+import { isError, isFrac, shortText, type Wire } from "../api/wire";
 import type { ViewProps } from ".";
 import { tileCss, tileNumCss, type Row } from "./rules";
 import { usePanZoom } from "./usePanZoom";
+import { FracView } from "../components/FracView";
 import { PropHover } from "../components/PropLabel";
 
 const TW = 76; // tile width in the single-row layout (unscaled)
@@ -30,7 +31,7 @@ function SubTile({ cls, meta, v }: { cls: string; meta: PropMeta; v: Wire | unde
   } else text = shortText(v, 7);
   return (
     <PropHover as="span" cls={cls} name={meta.name} className={`subtile ${klass}`} title={`${meta.label}: ${v === undefined ? "computing…" : shortText(v as Wire, 60)}`}>
-      {text}
+      {isFrac(v) ? <FracView w={v} prop={meta.ref} /> : text}
     </PropHover>
   );
 }
@@ -50,7 +51,7 @@ function Tile({ row, cls, selected, tileProps, onSelect, style }: { row: Row; cl
       {tileProps.length > 0 && (
         <span className="subtiles">
           {tileProps.map((m) => (
-            <SubTile key={m.name} cls={cls} meta={m} v={rec?.[m.name]} />
+            <SubTile key={m.ref} cls={cls} meta={m} v={rec?.[m.ref]} />
           ))}
         </span>
       )}

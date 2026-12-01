@@ -41,7 +41,7 @@ export function GroupTable({
     fetch("/api/collections/groupby", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ spec, prop: meta.name, scope: scope.scope, offset, limit, sample: scope.sample, owner: tabId }),
+      body: JSON.stringify({ spec, prop: meta.ref, scope: scope.scope, offset, limit, sample: scope.sample, owner: tabId }),
     })
       .then(async (r) => {
         const d = await r.json();
@@ -53,14 +53,14 @@ export function GroupTable({
     return () => {
       cancelled = true;
     };
-  }, [JSON.stringify(spec), meta.name, scope.scope, scope.sample, scope.scope === "page" ? offset : 0, limit]);
+  }, [JSON.stringify(spec), meta.ref, scope.scope, scope.sample, scope.scope === "page" ? offset : 0, limit]);
 
   const openGroup = async (g: Group) => {
     let cond: Cond;
-    if (g.undefined) cond = { prop: meta.name, op: "error" };
-    else if (g.value === true) cond = { prop: meta.name, op: "true" };
-    else if (g.value === false) cond = { prop: meta.name, op: "false" };
-    else cond = { prop: meta.name, op: "eq", value: g.value };
+    if (g.undefined) cond = { prop: meta.ref, op: "error" };
+    else if (g.value === true) cond = { prop: meta.ref, op: "true" };
+    else if (g.value === false) cond = { prop: meta.ref, op: "false" };
+    else cond = { prop: meta.ref, op: "eq", value: g.value };
     try {
       const d = await api.describe({ kind: "filter", base: spec, where: [cond], mode: "all" }, tabId);
       openCollection(d.spec, d.title);
@@ -110,7 +110,7 @@ export function GroupTable({
               const more = g.count - shown.length;
               return (
                 <tr key={k}>
-                  <td className="gval">{g.undefined ? <span className="muted">undefined</span> : <ValueView w={g.value} type={meta.result_type} />}</td>
+                  <td className="gval">{g.undefined ? <span className="muted">undefined</span> : <ValueView w={g.value} type={meta.result_type} prop={meta.ref} />}</td>
                   <td className="gcount">
                     {g.count.toLocaleString()}
                     <span className="share"><span style={{ width: `${(100 * g.count) / max}%` }} /></span>

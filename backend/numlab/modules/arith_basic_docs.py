@@ -12,8 +12,8 @@ D = {
                 "primes are sums of two squares (those ≡ 1 mod 4).",
         calculation="Python's n % m, which is always in 0 … m−1, also for negative n.",
         notes="Parameterized: the default instance is n mod 4. Other moduli, e.g. mod(m=9), are separate "
-              "instances with their own cached values.",
-        oeis="A010873 (n mod 4), A010878 (n mod 9)",
+              "instances with their own cached values. The OEIS link is for m = 4; n mod 9 is A010878.",
+        oeis="A010873",
     ),
     "padic_valuation": dict(
         summary="v_p(n): the exponent of the prime p in n (default p = 2).",
@@ -21,8 +21,8 @@ D = {
                 "v_p(ab) = v_p(a) + v_p(b), and the p-adic absolute value is |n|_p = p^(−v_p(n)).",
         calculation="Divides out p with gmpy2.remove (for p = 2, the index of the lowest 1-bit), so it needs no "
                     "factorization and works for huge n.",
-        notes="Parameterized: p must be prime. Undefined for n = 0 (infinite valuation).",
-        oeis="A007814 (p = 2), A007949 (p = 3)",
+        notes="Parameterized: p must be prime. Undefined for n = 0 (infinite valuation). The OEIS link is for p = 2; p = 3 is A007949.",
+        oeis="A007814",
     ),
     "sopfr": dict(
         summary="Sum of the prime factors of n, counted with multiplicity.",
@@ -54,7 +54,7 @@ D = {
                 "primes carry the exponents.",
         calculation="Exponents from the factorization, sorted descending. 1 has the empty signature [].",
         notes="The smallest number with each signature is A025487 (1, 2, 4, 6, 8, 12, 16, 24, …).",
-        oeis="A025487 (smallest representatives), A118914",
+        oeis="A118914",
     ),
 }
 

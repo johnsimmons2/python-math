@@ -3,7 +3,8 @@ import { useEffect, useMemo } from "react";
 import type { CSSProperties } from "react";
 import type { Cond, Op, PropMeta } from "../api/client";
 import { requestValues, useValuesVersion, values } from "../api/live";
-import { isError, toBigInt, type Item, type Wire } from "../api/wire";
+import { useSettings } from "../api/settings";
+import { isError, isFrac, toBigInt, toFrac, type Item, type Wire } from "../api/wire";
 
 export type RuleStyle = {
   text?: string | null;
@@ -41,7 +42,7 @@ export const OP_LABELS: Record<Op, string> = {
 
 export function opsFor(type: string): Op[] {
   if (type === "bool") return ["true", "false", "error"];
-  if (type === "int" || type === "float") return ["eq", "ne", "lt", "le", "gt", "ge", "defined", "error"];
+  if (type === "int" || type === "float" || type === "rational") return ["eq", "ne", "lt", "le", "gt", "ge", "defined", "error"];
   if (type === "enum" || type === "str") return ["eq", "ne", "error"];
   return ["eq", "ne", "defined", "error"];
 }
@@ -50,9 +51,26 @@ export const needsValue = (op: Op) => !["true", "false", "defined", "error"].inc
 
 export const RULE_COLORS = ["#e5484d", "#46a758", "#f5d90a", "#3e63dd", "#8e4ec6", "#f76b15", "#12a594", "#d6409f"];
 
+const intWire = (b: bigint): Wire => (b >= -(2n ** 53n) + 1n && b <= 2n ** 53n - 1n ? Number(b) : { $int: b.toString() });
+
+/** Reduced fraction as a wire value (a plain integer when the denominator is 1). */
+function fracWire(n: bigint, d: bigint): Wire | undefined {
+  if (d === 0n) return undefined;
+  let a = n < 0n ? -n : n, b = d;
+  while (b) [a, b] = [b, a % b];
+  n /= a || 1n;
+  d /= a || 1n;
+  return d === 1n ? intWire(n) : { $frac: { n: intWire(n), d: intWire(d), approx: Number(n) / Number(d) } };
+}
+
 /** Parse rule input text into a wire value: integers (incl. exact 1e6 / 2.5e3) or plain strings. */
 export function parseValueText(text: string, type: string): Wire | undefined {
   const t = text.trim().replace(/[_,\s]/g, "");
+  if (type === "rational") {
+    const m = /^(-?)(\d+)(?:\.(\d+))?(?:\/(\d+))?$/.exec(t); // 3/2, 1.5, 7 (exact)
+    if (!m || (m[3] && m[4])) return undefined;
+    return fracWire(BigInt(m[1] + m[2] + (m[3] ?? "")), m[4] ? BigInt(m[4]) : 10n ** BigInt((m[3] ?? "").length));
+  }
   if (type === "int" || type === "float" || type === "int_list" || type === "factorization") {
     let m = t.match(/^-?\d+$/);
     let b: bigint | null = m ? BigInt(t) : null;
@@ -73,7 +91,7 @@ export function parseValueText(text: string, type: string): Wire | undefined {
       }
       return undefined;
     }
-    return b >= -(2n ** 53n) + 1n && b <= 2n ** 53n - 1n ? Number(b) : { $int: b.toString() };
+    return intWire(b);
   }
   return text;
 }
@@ -83,6 +101,7 @@ export function wireKey(w: Wire | undefined): string {
   if (w === undefined) return "?";
   const b = toBigInt(w);
   if (b !== null) return "i:" + b.toString();
+  if (isFrac(w)) return `f:${wireKey(w.$frac.n)}/${wireKey(w.$frac.d)}`;
   if (typeof w === "boolean") return "b:" + w;
   if (typeof w === "string") return "s:" + w;
   if (Array.isArray(w)) return "[" + w.map(wireKey).join(",") + "]";
@@ -93,6 +112,15 @@ function compare(a: Wire, b: Wire): number | null {
   const x = toBigInt(a);
   const y = toBigInt(b);
   if (x !== null && y !== null) return x < y ? -1 : x > y ? 1 : 0;
+  if (isFrac(a) || isFrac(b)) {
+    const p = toFrac(a), q = toFrac(b);
+    if (p && q) {
+      const l = p[0] * q[1], r = q[0] * p[1];
+      return l < r ? -1 : l > r ? 1 : 0;
+    }
+    const f = (w: Wire) => (isFrac(w) ? Number(w.$frac.approx) : typeof w === "number" ? w : Number(toBigInt(w) ?? NaN));
+    return isNaN(f(a)) || isNaN(f(b)) ? null : f(a) - f(b);
+  }
   if (typeof a === "number" && typeof b === "number") return a - b;
   if (x !== null && typeof b === "number") return Number(x) - b;
   if (typeof a === "number" && y !== null) return a - Number(y);
@@ -180,6 +208,7 @@ export function useRows(
   hover: { prop: string; value: Wire } | null,
 ) {
   useValuesVersion();
+  const epoch = useSettings((s) => s.epoch);
   const active = activeRules(rules);
   const needed = useMemo(
     () => [...new Set([...active.map((r) => r.prop), ...extraProps, ...(hover ? [hover.prop] : [])])].sort(),
@@ -190,7 +219,7 @@ export function useRows(
     if (!needed.length || !items.length) return;
     const ids = items.map((i) => i.id);
     requestValues(cls, ids, needed, { pool: ids.length > 200 ? "batch" : "interactive", owner }).catch(() => {});
-  }, [needed.join(), idsKey]);
+  }, [needed.join(), idsKey, epoch]);
 
   const hoverKey = hover ? wireKey(hover.value) : null;
   const rows: Row[] = [];
@@ -220,7 +249,7 @@ export function newRule(meta: PropMeta[], n: number): Rule {
   return {
     id: Math.random().toString(36).slice(2, 9),
     enabled: true,
-    prop: p?.name ?? "",
+    prop: p?.ref ?? "",
     op: p?.result_type === "bool" ? "true" : "defined",
     effect: "style",
     style: { bg: RULE_COLORS[n % RULE_COLORS.length] },

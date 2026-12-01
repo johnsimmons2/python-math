@@ -4,8 +4,9 @@ import type { IDockviewPanelProps } from "dockview-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type Comparison, type NumericSummary, type SetOp } from "../api/client";
 import { useApp } from "../api/live";
-import { shortText, type Item, type Wire } from "../api/wire";
+import { isFrac, shortText, type Item, type Wire } from "../api/wire";
 import { fmt } from "../components/Charts";
+import { FracView } from "../components/FracView";
 import { IntView } from "../components/NumberView";
 import { PropHover, PropLabel } from "../components/PropLabel";
 import { wireKey } from "../views/rules";
@@ -19,8 +20,9 @@ const OPS: { op: SetOp; label: string; title: string }[] = [
   { op: "or", label: "Either (A ∪ B)", title: "objects in at least one set" },
 ];
 
-function Num({ w }: { w: Wire | undefined }) {
+function Num({ w, prop }: { w: Wire | undefined; prop: string }) {
   if (w === undefined || w === null) return <span className="muted">—</span>;
+  if (isFrac(w)) return <FracView w={w} prop={prop} />;
   if (typeof w === "number" && !Number.isInteger(w)) return <span className="num">{fmt(w)}</span>;
   return <IntView w={w} inline={12} />;
 }
@@ -57,8 +59,8 @@ export function CompareTab(props: IDockviewPanelProps<CompareParams>) {
 
   const cls = (p.a.spec.cls as string) ?? "integer";
   const propMeta = meta?.props[cls] ?? [];
-  const byName = Object.fromEntries(propMeta.map((m) => [m.name, m]));
-  const props_ = useMemo(() => propMeta.filter((m) => !p.skipExpensive || m.cost !== "expensive").map((m) => m.name), [propMeta, p.skipExpensive]);
+  const byName = Object.fromEntries(propMeta.map((m) => [m.ref, m]));
+  const props_ = useMemo(() => propMeta.filter((m) => !p.skipExpensive || m.cost !== "expensive").map((m) => m.ref), [propMeta, p.skipExpensive]);
 
   const update = (patch: Partial<CompareParams>) => {
     const next = { ...p, ...patch };
@@ -229,8 +231,8 @@ export function CompareTab(props: IDockviewPanelProps<CompareParams>) {
                   {(["min", "median", "mean", "max"] as const).map((k) => (
                     <tr key={k} className={wireKey(sa.x[k]) !== wireKey(sb.x[k]) ? "differs" : ""}>
                       <td>value {k}</td>
-                      <td><Num w={sa.x[k]} /></td>
-                      <td><Num w={sb.x[k]} /></td>
+                      <td><Num prop="value" w={sa.x[k]} /></td>
+                      <td><Num prop="value" w={sb.x[k]} /></td>
                     </tr>
                   ))}
                 </tbody>
@@ -274,7 +276,7 @@ export function CompareTab(props: IDockviewPanelProps<CompareParams>) {
                       <td>{plain(r.n)}{r.of && <span className="muted small"> ({r.of})</span>}</td>
                       {(["min", "median", "mean", "max"] as const).map((k) => (
                         <td key={k} className={wireKey(r.x[k]) !== wireKey(r.y[k]) ? "differs" : ""}>
-                          <span className="only-a"><Num w={r.x[k]} /></span> / <span className="only-b"><Num w={r.y[k]} /></span>
+                          <span className="only-a"><Num prop={r.n} w={r.x[k]} /></span> / <span className="only-b"><Num prop={r.n} w={r.y[k]} /></span>
                         </td>
                       ))}
                     </PropHover>
@@ -294,9 +296,9 @@ export function CompareTab(props: IDockviewPanelProps<CompareParams>) {
                       <td>{plain(r.n)}</td>
                       <td>
                         <div className="preview">
-                          {r.a.map((v) => <span key={"a" + wireKey(v)} className="chip only-a">{shortText(v, 12)}</span>)}
-                          {r.b.map((v) => <span key={"b" + wireKey(v)} className="chip only-b">{shortText(v, 12)}</span>)}
-                          {r.both.map((v) => <span key={"c" + wireKey(v)} className="chip">{shortText(v, 12)}</span>)}
+                          {r.a.map((v) => <span key={"a" + wireKey(v)} className="chip only-a">{isFrac(v) ? <FracView w={v} prop={r.n} /> : shortText(v, 12)}</span>)}
+                          {r.b.map((v) => <span key={"b" + wireKey(v)} className="chip only-b">{isFrac(v) ? <FracView w={v} prop={r.n} /> : shortText(v, 12)}</span>)}
+                          {r.both.map((v) => <span key={"c" + wireKey(v)} className="chip">{isFrac(v) ? <FracView w={v} prop={r.n} /> : shortText(v, 12)}</span>)}
                         </div>
                       </td>
                     </PropHover>

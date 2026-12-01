@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { requestValues, useApp, useValuesVersion, values } from "../../api/live";
+import { useSetting, useSettings } from "../../api/settings";
 import { isBig, shortText, toBigInt, type Wire } from "../../api/wire";
 import { explain, show, toVal, type Compiled, type Obj } from "../../formula/expr";
 import { useTab } from "../../panels/tabContext";
@@ -45,9 +46,12 @@ type View = { s: number; a: number; tx: number; ty: number };
 
 export function GraphView({ cls, rows, selectedId, onSelect }: ViewProps) {
   const { tabId, params, update } = useTab();
-  const settings: GraphSettings = { ...DEFAULTS, ...(params.graph ?? {}) };
+  const settings: GraphSettings = { ...DEFAULTS, maxNodes: useSetting("display.graph_node_limit", DEFAULTS.maxNodes), ...(params.graph ?? {}) };
   const setSettings = (patch: Partial<GraphSettings>) => update({ graph: { ...settings, ...patch } });
   const meta = useApp((s) => s.meta);
+  const refOf = useMemo(() => new Map((meta?.props[cls] ?? []).map((m) => [m.name, m.ref])), [meta, cls]);
+  const keyOf = (p: string) => refOf.get(p) ?? p; // a bare name in a formula is the default instance
+  const epoch = useSettings((s) => s.epoch);
   const known = useMemo(() => new Set((meta?.props[cls] ?? []).map((m) => m.name)), [meta, cls]);
   useValuesVersion();
   const uid = useId().replace(/:/g, "");
@@ -76,20 +80,20 @@ export function GraphView({ cls, rows, selectedId, onSelect }: ViewProps) {
   useEffect(() => {
     if (!needed.length || !nodes.length) return;
     const ids = nodes.map((r) => r.item.id);
-    requestValues(cls, ids, needed, { pool: ids.length > 200 ? "batch" : "interactive", owner: tabId }).catch(() => {});
-  }, [needed.join(), idsKey]);
+    requestValues(cls, ids, needed.map(keyOf), { pool: ids.length > 200 ? "batch" : "interactive", owner: tabId }).catch(() => {});
+  }, [needed.map(keyOf).join(), idsKey, epoch]);
 
   let missing = 0;
   for (const r of nodes) {
     const rec = values.get(cls, r.item.id);
-    for (const p of needed) if (rec?.[p] === undefined) missing++;
+    for (const p of needed) if (rec?.[keyOf(p)] === undefined) missing++;
   }
   const ready = missing === 0;
 
   // ---------------------------------------------------------------- edges (time-sliced, cancellable, debounced)
   const [result, setResult] = useState<{ key: string; ids: string; res: EdgeResult; objs: Obj[]; rules: { rule: EdgeRule; compiled: Compiled }[] } | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
-  const runKey = JSON.stringify([idsKey, compiled.ok.map((c) => [c.rule.formula, c.rule.direction, c.rule.perNode])]);
+  const runKey = JSON.stringify([idsKey, needed.map(keyOf), epoch, compiled.ok.map((c) => [c.rule.formula, c.rule.direction, c.rule.perNode])]);
   const runId = useRef(0);
   useEffect(() => {
     if (!ready) return;
@@ -103,7 +107,7 @@ export function GraphView({ cls, rows, selectedId, onSelect }: ViewProps) {
       const objs: Obj[] = nodes.map((r) => {
         const rec = values.get(cls, r.item.id) ?? {};
         const props: Record<string, ReturnType<typeof toVal>> = {};
-        for (const p of needed) props[p] = toVal(rec[p]);
+        for (const p of needed) props[p] = toVal(rec[keyOf(p)]);
         return { v: toVal(r.item.v), index: r.index, props };
       });
       setProgress(0);
@@ -430,7 +434,7 @@ export function GraphView({ cls, rows, selectedId, onSelect }: ViewProps) {
         <label className="inline">
           nodes
           <select value={settings.maxNodes} onChange={(e) => setSettings({ maxNodes: +e.target.value })}>
-            {NODE_LIMITS.map((k) => (
+            {[...new Set([...NODE_LIMITS, settings.maxNodes])].sort((a, b) => a - b).map((k) => (
               <option key={k} value={k}>
                 {k.toLocaleString()}
               </option>

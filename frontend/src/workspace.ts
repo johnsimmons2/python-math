@@ -226,6 +226,24 @@ export function openPropExplorer(replacePanelId?: string) {
   if (replacePanelId) dock.getPanel(replacePanelId)?.api.close();
 }
 
+/** Open (or focus) the Options tab, optionally searching for something in it. */
+export function openOptions(query = "") {
+  if (!dock) return;
+  const existing = dock.getPanel("options");
+  if (existing) {
+    existing.api.updateParameters({ query });
+    existing.api.setActive();
+    return;
+  }
+  dock.addPanel({
+    id: "options",
+    component: "options",
+    title: "⚙ Options",
+    params: { query },
+    position: dock.activePanel ? { referencePanel: dock.activePanel.id, direction: "within" } : undefined,
+  });
+}
+
 /** Open a comparison tab for two collection specs (e.g. a tab vs an OEIS sequence). */
 export function openCompareSpecs(a: { title: string; spec: CollectionSpec }, b: { title: string; spec: CollectionSpec }) {
   if (!dock) return;

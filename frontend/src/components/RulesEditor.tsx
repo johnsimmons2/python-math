@@ -41,7 +41,7 @@ export function RulesEditor({
   onChange: (rules: Rule[]) => void;
   onClose: () => void;
 }) {
-  const byName = Object.fromEntries(meta.map((m) => [m.name, m]));
+  const byName = Object.fromEntries(meta.map((m) => [m.ref, m]));
   // keep the popover inside the viewport
   const box = useRef<HTMLDivElement>(null);
   const [shift, setShift] = useState(0);
@@ -86,7 +86,7 @@ export function RulesEditor({
                   }}
                 >
                   {meta.map((p) => (
-                    <option key={p.name} value={p.name}>
+                    <option key={p.ref} value={p.ref}>
                       {p.label}
                     </option>
                   ))}
@@ -101,7 +101,7 @@ export function RulesEditor({
                 {needsValue(r.op) && (
                   <input
                     className="rule-value"
-                    placeholder={type === "enum" ? "e.g. abundant" : "value"}
+                    placeholder={type === "enum" ? "e.g. abundant" : type === "rational" ? "e.g. 3/2 or 1.5" : "value"}
                     value={r.valueText ?? ""}
                     onChange={(e) => set(i, { ...r, valueText: e.target.value, value: parseValueText(e.target.value, type) })}
                   />

@@ -2,7 +2,7 @@
 import { useSyncExternalStore } from "react";
 import { create } from "zustand";
 import { api, type JobInfo, type Meta } from "./client";
-import type { Wire } from "./wire";
+import { isError, type Wire } from "./wire";
 
 // ------------------------------------------------------------------ value cache
 // Object documents keyed by "cls|id". Each merge replaces that object's record (so React
@@ -36,6 +36,16 @@ export const values = {
     const key = k(cls, id);
     data.set(key, { ...data.get(key), ...props });
     listeners.get(key)?.forEach((f) => f());
+    notifyGlobal();
+  },
+  /** Forget errors of one kind (e.g. "limit" after an Options change) so they are asked for again. */
+  dropErrors(kind: string) {
+    for (const [key, rec] of data) {
+      const kept = Object.entries(rec).filter(([, v]) => !(isError(v) && v.kind === kind));
+      if (kept.length === Object.keys(rec).length) continue;
+      data.set(key, Object.fromEntries(kept));
+      listeners.get(key)?.forEach((f) => f());
+    }
     notifyGlobal();
   },
   subscribe(cls: string, id: string, fn: () => void) {

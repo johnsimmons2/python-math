@@ -117,11 +117,30 @@ export type Stats = {
   absent: { prop: string; reason: string }[];
 };
 
+export type ParamMeta = {
+  name: string;
+  type: "int" | "rational" | "str" | "enum";
+  default: string;
+  setting: string | null;
+  min: number | string | null;
+  max: number | string | null;
+  choices: string[] | null;
+  prime: boolean;
+  label: string;
+  description: string;
+};
+
+export type DomainPreview = { param: string; count: number; values: Wire[]; refs: string[]; skipped: number; notes: string[] };
+
 export type PropMeta = {
   name: string;
+  /** canonical reference of the default instance, e.g. mod(m=4); the key of its values */
+  ref: string;
+  label_template: string;
+  params: ParamMeta[];
   cls: string;
   label: string;
-  result_type: "int" | "bool" | "float" | "str" | "int_list" | "factorization" | "enum";
+  result_type: "int" | "bool" | "float" | "str" | "int_list" | "factorization" | "enum" | "rational";
   cost: string;
   deps: string[];
   group: string;
@@ -194,8 +213,10 @@ export const api = {
   cancelJob: (id: string) => req("POST", `/api/jobs/${id}/cancel`),
   cancelOwner: (owner: string) => req("POST", `/api/jobs/cancel-owner/${encodeURIComponent(owner)}`),
   debug: (kind: string, seconds?: number) => req("POST", `/api/debug/${kind}${seconds ? `?seconds=${seconds}` : ""}`),
-  settings: () => req<{ settings: Record<string, any>; restart_required: string[] }>("GET", "/api/settings"),
-  putSettings: (s: Record<string, any>) => req<{ settings: Record<string, any> }>("PUT", "/api/settings", s),
+  settings: () => req<unknown>("GET", "/api/settings"),
+  putSettings: (s: Record<string, any>) => req<unknown>("PUT", "/api/settings", s),
+  domainPreview: (body: { cls: string; prop: string; param?: string; text: string }) =>
+    req<DomainPreview>("POST", "/api/domain/preview", body),
   workspace: (id: string) => req<{ id: string; name: string; state: any }>("GET", `/api/workspace/${id}`),
   putWorkspace: (id: string, state: any) => req("PUT", `/api/workspace/${id}`, { name: id, state }),
   workspaceHistory: (id: string) =>

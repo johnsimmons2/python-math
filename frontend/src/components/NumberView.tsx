@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api } from "../api/client";
-import { digitsOf, isError, isObj, sup, type Wire } from "../api/wire";
+import { digitsOf, isError, isFrac, isObj, sup, type Wire } from "../api/wire";
+import { FracView } from "./FracView";
 
 /** Groups digits in threes with thin spaces for readability. */
 function grouped(s: string) {
@@ -55,18 +56,20 @@ export function IntView({ w, cls = "integer", inline = 24 }: { w: Wire; cls?: st
   );
 }
 
-export function ValueView({ w, type }: { w: Wire | undefined; type?: string }) {
+/** `prop` (name or ref) is what the decimal/fraction choice is remembered under. */
+export function ValueView({ w, type, prop }: { w: Wire | undefined; type?: string; prop?: string }) {
   const [more, setMore] = useState(false);
   if (w === undefined) return <span className="spinner" title="computing…" />;
   if (isError(w)) {
     return (
       <span className={`err err-${w.kind}`} title={w.$error}>
-        {w.kind === "guard" ? "—" : "⚠"} {w.$error}
+        {w.kind === "guard" || w.kind === "limit" ? "—" : "⚠"} {w.$error}
       </span>
     );
   }
   if (typeof w === "boolean") return <span className={`bool ${w}`}>{w ? "yes" : "no"}</span>;
   if (w === null) return <span className="muted">—</span>;
+  if (isFrac(w)) return <FracView w={w} prop={prop} />;
   if (digitsOf(w)) return <IntView w={w} />;
   if (typeof w === "number") return <span className="num">{w}</span>;
   if (typeof w === "string") return <span className="enum">{w}</span>;
@@ -95,7 +98,7 @@ export function ValueView({ w, type }: { w: Wire | undefined; type?: string }) {
         {shown.map((x, i) => (
           <span key={i}>
             {i > 0 && ", "}
-            <ValueView w={x} />
+            <ValueView w={x} prop={prop} />
           </span>
         ))}
         {w.length > shown.length && (

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, type CollectionSpec, type Cond, type PropMeta } from "../api/client";
-import { isBig, isError, shortText, type Item, type Wire } from "../api/wire";
+import { isBig, isError, isFrac, shortText, toFrac, type Item, type Wire } from "../api/wire";
 import { getDock, openCollection, type CollectionParams } from "../workspace";
 import { ValueView } from "./NumberView";
 
@@ -10,7 +10,7 @@ export function condFor(prop: string, v: Wire): Cond | string {
   if (isError(v) || v === null) return { prop, op: "error" };
   if (v === true) return { prop, op: "true" };
   if (v === false) return { prop, op: "false" };
-  if (isBig(v)) return "this value is too large to match exactly";
+  if (isBig(v) || (isFrac(v) && !toFrac(v))) return "this value is too large to match exactly";
   return { prop, op: "eq", value: v };
 }
 
@@ -34,7 +34,7 @@ export function SubsetDialog({
 
   const source = getDock()?.getPanel(sourceId);
   const sourceParams = source?.params as CollectionParams | undefined;
-  const cond = condFor(meta.name, value);
+  const cond = condFor(meta.ref, value);
   const spec = useMemo<CollectionSpec | null>(
     () =>
       sourceParams && typeof cond !== "string"
@@ -102,7 +102,7 @@ export function SubsetDialog({
                     without
                   </button>
                 </span>{" "}
-                <b>{meta.label}</b> = <ValueView w={value} type={meta.result_type} />
+                <b>{meta.label}</b> = <ValueView w={value} type={meta.result_type} prop={meta.ref} />
               </p>
               {busy && (
                 <p className="muted">
