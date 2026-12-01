@@ -232,7 +232,10 @@ class ComputeService:
                 m = int(err.marker)
                 marker_ref = table[m] if 0 <= m < len(table) else None
                 cul_refs = next(ms for oid, _, ms in remaining if oid == culprit)
-                bad = REGISTRY.blamed_refs(cls, marker_ref, cul_refs)
+                # dependents nobody asked for yet fail too, so a later request does not hang again
+                bad = REGISTRY.blamed_refs(cls, marker_ref, {*cul_refs, *REGISTRY.default_refs(cls)})
+                if not bad.intersection(cul_refs):
+                    bad = set(cul_refs)  # undeclared dependency: nothing finer to blame
                 ev = error_value(_job_error_text(err) + (f" (while computing {marker_ref})" if marker_ref else ""), err.kind)
                 cul_row = {}
                 for n in bad:

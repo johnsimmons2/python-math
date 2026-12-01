@@ -33,6 +33,7 @@ class Scanner:
         self.store = store
         self.settings = settings
         self._filter_tasks: dict[str, asyncio.Task] = {}
+        self._limited: set[str] = set()  # filters whose result depends on an Options limit
 
     # ------------------------------------------------------------------ chunk runner
     async def _run_chunks(self, base, cls, ranges, owner, label, *, props=None, where=None, mode="all", negate=False):
@@ -116,8 +117,18 @@ class Scanner:
                 if len(items) > MAX_FILTER_RESULT:
                     raise ValueError(f"more than {MAX_FILTER_RESULT:,} matches; narrow the condition")
         data = {"items": items, "failed": failed}
-        await asyncio.to_thread(self.store.put_seq, h, data)
+        # a result that met an Options limit is kept in memory only (see forget_limited)
+        if any(res is not None and res["limited"] for _, _, res in out):
+            self._limited.add(h)
+        else:
+            await asyncio.to_thread(self.store.put_seq, h, data)
         return data
+
+    def forget_limited(self):
+        """Settings changed: filters that met a limit are materialized again when next used."""
+        for h in self._limited:
+            self._filter_tasks.pop(h, None)
+        self._limited.clear()
 
     # ------------------------------------------------------------------ grouping
     def _ranges(self, n: int, scope: str, offset: int, limit: int, sample: int):
@@ -273,8 +284,8 @@ def _numeric_summary(nums: list, idxs: list[int], xs: list) -> dict:
         return {"count": 0}
     s = sorted(nums)
     n = len(s)
-    exact = all(isinstance(v, (int, Fraction)) and not isinstance(v, bool) for v in s)
-    mean = sum(s, Fraction(0)) / n if exact else sum(s) / n
+    exact = all(isinstance(v, (int, Fraction)) for v in s)
+    mean = Fraction(sum(s)) / n if exact else sum(s) / n
     floats = [_as_float(v) for v in s]
     fits = all(f is not None for f in floats)
     std = None
@@ -301,7 +312,7 @@ def _numeric_summary(nums: list, idxs: list[int], xs: list) -> dict:
         "max": to_wire(hi),
         # exact means travel as $frac (the client shows the decimal, click for the fraction)
         "mean": to_wire(mean),
-        "median": to_wire(s[(n - 1) // 2] if n % 2 else (Fraction(s[n // 2 - 1]) + s[n // 2]) / 2 if exact else s[(n - 1) // 2]),
+        "median": to_wire(s[(n - 1) // 2]),
         "std": std,
         "distinct": distinct,
         "top": [[to_wire(v), c] for v, c in Counter(s).most_common(8)],

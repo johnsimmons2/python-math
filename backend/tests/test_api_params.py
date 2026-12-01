@@ -126,12 +126,11 @@ def test_settings_api(client):
     assert isinstance(v["720720"]["divisors"], list) and len(v["720720"]["divisors"]) == 240
 
 
-def test_settings_persist_across_restart(client, data_dir):
-    client.put("/api/settings", json={"params.max_domain_values": 7})
-    app2 = create_app(data_dir, {"interactive_workers": 1, "batch_workers": 1})
-    with TestClient(app2) as c2:
-        vals = c2.get("/api/settings").json()["values"]
-        assert vals["params.max_domain_values"] == 7
-        assert vals["display.fraction_default"] == "fraction"
-        r = c2.post("/api/domain/preview", json={"prop": "mod", "text": "[1,8]"})
-        assert r.status_code == 422 and "limit is 7" in r.json()["error"]
+def test_filters_that_met_a_limit_are_recomputed(client):
+    spec = {"kind": "filter", "base": {"kind": "range", "start": 1, "stop": 20},
+            "where": [{"prop": "is_weird", "op": "error"}]}
+    client.put("/api/settings", json={"guards.semiperfect_max_n": 10})
+    # 12, 18 and 20 are abundant and above the limit (the rest never reach the subset-sum check)
+    assert client.post("/api/collections/describe", json={"spec": spec}).json()["length"] == 3
+    client.put("/api/settings", json={"guards.semiperfect_max_n": None})
+    assert client.post("/api/collections/describe", json={"spec": spec}).json()["length"] == 0

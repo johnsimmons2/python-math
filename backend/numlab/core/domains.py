@@ -23,13 +23,13 @@ from fractions import Fraction
 
 from numlab.core import settings as opts
 from numlab.core.expr import ExprError, eval_exact
-from numlab.core.registry import Param, RefError, _fmt_frac, _is_prime
+from numlab.core.registry import Param, RefError, _is_prime, show_number
 
 MAX_VALUES = opts.setting(
     "params.max_domain_values", "int", 200, min=1, max=100_000, label="Max values per domain",
     description="Largest number of parameter values one domain such as [1,500];1 may produce.",
 )
-_UNION = re.compile(r"∪|\||(?<![A-Za-z0-9_])U(?![A-Za-z0-9_])")
+_UNION = re.compile(r"∪|\||(?<![A-Za-z_])U(?![A-Za-z_])")
 
 
 class DomainError(ValueError):
@@ -96,7 +96,7 @@ def _num(text: str, what: str) -> Fraction:
 
 
 def _fmt(v: Fraction) -> str:
-    return _fmt_frac(v)
+    return show_number(v)
 
 
 def _interval(part: str, limit: int) -> list[Fraction]:
@@ -182,12 +182,28 @@ def _looks_interval(p: str) -> bool:
     return len(_split_top(p[1:close], ",")) == 2 or p[0] == "["
 
 
+def _text_domain(text: str, param: Param, limit: int) -> Domain:
+    """Text and enum parameters take one value or a {a, b} list (kept in the order given)."""
+    items = text[1:-1].split(",") if text[0] == "{" and text[-1] == "}" else [text]
+    try:
+        vals = list(dict.fromkeys(param.coerce(x.strip().strip('"')) for x in items if x.strip()))
+    except RefError as e:
+        raise DomainError(str(e)) from None
+    if not vals:
+        raise DomainError("this domain contains no values")
+    if len(vals) > limit:
+        raise DomainError(f"this domain has {len(vals):,} values; the limit is {limit:,} (change it in Options)")
+    return Domain(vals)
+
+
 def parse_domain(text: str, param: Param | None = None, *, max_values: int | None = None) -> Domain:
     """Parse a domain into exact values checked against ``param``. Raises DomainError."""
     limit = max_values if max_values is not None else MAX_VALUES.value
     text = (text or "").replace("−", "-")
     if not text.strip():
         raise DomainError("this domain contains no values")
+    if param is not None and param.type in ("str", "enum"):
+        return _text_domain(text.strip(), param, limit)
     vals: set[Fraction] = set()
     try:
         for part in _split_union(text):
@@ -195,7 +211,7 @@ def parse_domain(text: str, param: Param | None = None, *, max_values: int | Non
             if len(vals) > limit:
                 raise _TooMany(len(vals))
     except _TooMany as e:
-        raise DomainError(f"this domain has {e.n:,} values; the limit is {limit:,} (change it in Options)") from None
+        raise DomainError(f"this domain has {show_number(e.n)} values; the limit is {limit:,} (change it in Options)") from None
     ordered = sorted(vals)
     if not ordered:
         raise DomainError("this domain contains no values")

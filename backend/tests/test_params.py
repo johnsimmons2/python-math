@@ -167,6 +167,50 @@ def test_blame_tables():
     assert REGISTRY.blamed_refs("integer", "factorization", refs) == {"euler_phi", "divisors"}
 
 
+def test_limits_propagate_through_dependents():
+    opts.apply({"guards.semiperfect_max_n": 10})
+    assert P(70, "is_weird")["kind"] == "limit"  # not "dependency", which would be cached
+    opts.reset()
+    assert P(70, "is_weird") is True
+
+
+def test_uses_and_setting_backed_deps_enter_the_hash():
+    setting("limits.test_cap", "int", 5, min=1)
+
+    def build(version=1, uses=()):
+        reg = Registry()
+        reg.add_class(ObjectClass("t", "T"))
+        reg.add_prop(PropDef("a", "t", _a, "a", "int", params=(Param("k", "int", default=setting("limits.test_cap")),), version=version))
+        reg.add_prop(PropDef("b", "t", _b, "b", "int", deps=("a",)))
+        reg.add_prop(PropDef("c", "t", _b, "c", "int", uses=uses))
+        reg.finalize()
+        return reg
+
+    h = lambda reg, n: reg.parse_ref("t", n).hash  # noqa: E731
+    assert h(build(), "c") == h(build(2), "c") != h(build(uses=("a",)), "c")
+    assert h(build(uses=("a",)), "c") != h(build(2, uses=("a",)), "c")
+    assert build(uses=("a",)).dependents("t", "a") == {"a", "b", "c"}
+    before = h(build(), "b")
+    opts.apply({"limits.test_cap": 6})
+    assert h(build(), "b") != before  # b's value depends on a's default instance
+
+
+def _a(n, r, *, k):
+    return n + k
+
+
+def _b(n, r):
+    return r.a
+
+
+@pytest.mark.parametrize("ref", ["mod(m=10^10^10)", "mod(m=1e999999999)", "mod(m=prime(10^8))", "mod(m=10^9000)",
+                                 "mod(m=1/0)", "mod(m=nextprime(10^400))"])
+def test_refs_stay_cheap(ref):
+    """Refs are parsed in the API process, so oversized expressions are refused, never computed."""
+    with pytest.raises(RefError):
+        REGISTRY.parse_ref("integer", ref)
+
+
 # ============================================================================ settings
 def test_settings_schema_and_validation():
     import numlab.settings  # noqa: F401  (declares the engine settings)
@@ -263,6 +307,16 @@ def test_domain_limit_follows_settings():
     with pytest.raises(DomainError, match="has 11 values; the limit is 10"):
         parse_domain("[0,10]", I)
     assert len(parse_domain("[1,10]", I)) == 10
+
+
+def test_domain_other_forms():
+    assert parse_domain("[1,3]U[5,6]U9", I).values == [1, 2, 3, 5, 6, 9]
+    assert parse_domain("1U2", I).values == [1, 2]
+    assert parse_domain("{up, down}", Param("d", "enum", default="up", choices=("up", "down"))).values == ["up", "down"]
+    with pytest.raises(DomainError, match="one of"):
+        parse_domain("left", Param("d", "enum", default="up", choices=("up", "down")))
+    with pytest.raises(DomainError, match="the limit is 200"):
+        parse_domain("[1,10^9000]", I)
 
 
 def test_prime_filter_reports_empty():

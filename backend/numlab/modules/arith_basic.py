@@ -3,8 +3,6 @@ from the legacy code (sopfr, sopf, arithmetic derivative, prime signature)."""
 
 from __future__ import annotations
 
-from fractions import Fraction
-
 import gmpy2
 
 import numlab.modules.number_theory  # noqa: F401  (registers the integer class first)
@@ -56,8 +54,7 @@ def arithmetic_derivative(n, r):
         raise GuardError("computed for n ≥ 0 (for negatives, (−n)′ = −n′)")
     if n <= 1:
         return 0
-    d = n * sum(Fraction(e, q) for q, e in r.factorization)
-    return int(d)
+    return sum(e * (n // q) for q, e in r.factorization)
 
 
 @prop("integer", result_type="int_list", cost="moderate", group="Primes", label="prime signature",

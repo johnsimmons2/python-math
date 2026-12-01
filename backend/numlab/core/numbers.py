@@ -141,7 +141,10 @@ def from_wire(w):
             return float(w["$float"])
         if "$frac" in w:
             f = w["$frac"]
-            return Fraction(from_wire(f["n"]), from_wire(f["d"]))
+            try:
+                return Fraction(from_wire(f["n"]), from_wire(f["d"]))
+            except (TypeError, KeyError, ZeroDivisionError):
+                raise ValueError("bad fraction value") from None
         if "$big" in w:
             raise ValueError("a summarized huge integer cannot be used as a value here")
         return {k: from_wire(v) for k, v in w.items()}

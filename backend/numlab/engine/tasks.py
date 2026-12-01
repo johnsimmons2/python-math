@@ -75,7 +75,8 @@ def scan_chunk(ctx, cls: str, items: list, props: list[str] | None = None, where
                mode: str = "all", negate: bool = False):
     """Evaluate conditions and/or collect property values over a chunk of objects.
 
-    Returns {"match": [indices into items], "values": {ref: [value per item]}}. Used by
+    Returns {"match": [indices into items], "values": {ref: [value per item]}, "limited": n}
+    (n = condition values stopped by an Options limit). Used by
     filtered collections (where=...) and statistics (props=...). Props and condition props
     are canonical refs.
     """
@@ -83,7 +84,16 @@ def scan_chunk(ctx, cls: str, items: list, props: list[str] | None = None, where
     from numlab.core.registry import REGISTRY, Resolver
 
     props = props or []
-    mark = _marker(ctx, cls, list(props) + [c["prop"] for c in where or []])
+    refs = list(props) + [c["prop"] for c in where or []]
+    mark = _marker(ctx, cls, refs)
+    insts = {ref: REGISTRY.parse_ref(cls, ref) for ref in refs}  # parsed once, not per object
+    limited = 0
+
+    def test(c, r):
+        nonlocal limited
+        v = r.compute(insts[c["prop"]])
+        limited += isinstance(v, dict) and v.get("kind") == "limit"
+        return evaluate(c, v)
 
     match: list[int] = []
     cols: dict[str, list] = {p: [] for p in props}
@@ -92,14 +102,14 @@ def scan_chunk(ctx, cls: str, items: list, props: list[str] | None = None, where
         ctx.tick(i, n)
         r = Resolver(REGISTRY, cls, x, mark=mark)
         if where:
-            hits = (evaluate(c, r.get_ref(c["prop"])) for c in where)
+            hits = (test(c, r) for c in where)
             ok = all(hits) if mode == "all" else any(hits)
             if ok != negate:
                 match.append(i)
         for p in props:
-            cols[p].append(r.get_ref(p))
+            cols[p].append(r.compute(insts[p]))
     ctx.tick(n, n)
-    return {"match": match, "values": cols}
+    return {"match": match, "values": cols, "limited": limited}
 
 
 def oeis_install(ctx, download: bool = True):

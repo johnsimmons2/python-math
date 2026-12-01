@@ -216,15 +216,38 @@ def parse_int(text: str, **kw) -> int:
     return vals[0]
 
 
-def eval_exact(text: str, *, max_bits: int = 1_000_000, force: bool = False) -> Fraction | int:
+class _EvalSmall(_Eval):
+    """For short parameter values, which are evaluated in the API process: everything stays fast."""
+
+    def NUMBER(self, tok: Token):
+        exp = str(tok).replace("_", "").lower().partition("e")[2]
+        if exp and abs(int(exp[:12])) * 3.33 > self.max_bits:
+            raise ExprError(f"{tok} is too large here")
+        return super().NUMBER(tok)
+
+    def call(self, a):
+        name, args = str(a[0]), [x for x in a[1:] if x is not None]
+        cap = {"prime": 10**5, "nextprime": 10**60}.get(name)
+        if cap and args and abs(args[0]) > cap:
+            raise ExprError(f"the argument of {name}() is too large here")
+        return super().call(a)
+
+
+def eval_exact(text: str, *, max_bits: int = 50_000) -> Fraction | int:
     """Evaluate one numeric expression exactly, keeping fractions (``1/3``, ``0.5`` -> 1/2)."""
+    if len(text) > 2_000:
+        raise ExprError("this expression is too long")
     text = text.replace("×", "*").replace("·", "*").replace("−", "-")
     if not text.strip():
         raise ExprError("expected a number")
     try:
         tree = _parser.parse(text)
-        vals = _Eval(max_bits, force).transform(tree)
+        vals = _EvalSmall(max_bits, False).transform(tree)
+    except SizeError:
+        raise ExprError("this value is too large here") from None
     except VisitError as e:
+        if isinstance(e.orig_exc, SizeError):
+            raise ExprError("this value is too large here") from None
         raise e.orig_exc if isinstance(e.orig_exc, ExprError) else ExprError(str(e.orig_exc)) from None
     except LarkError as e:
         raise ExprError(f"could not parse {text.strip()[:40]!r}: {str(e).splitlines()[0]}") from None

@@ -41,8 +41,8 @@ D = {
     "arithmetic_derivative": dict(
         summary="n′: the derivative defined by p′ = 1 for primes and the product rule (ab)′ = a′b + ab′.",
         meaning="An analogue of differentiation for integers: 0′ = 1′ = 0, p′ = 1, (p^k)′ = k·p^(k−1). "
-                "Fixed points n′ = n are exactly the numbers p^p (4, 27, 3125, …).",
-        calculation="n′ = n · Σ eᵢ/pᵢ over the factorization n = ∏ pᵢ^eᵢ, computed exactly with fractions.",
+                "The positive fixed points n′ = n are exactly the numbers p^p (4, 27, 3125, …).",
+        calculation="n′ = n · Σ eᵢ/pᵢ over the factorization n = ∏ pᵢ^eᵢ, computed in integers as Σ eᵢ·(n/pᵢ).",
         notes="Computed for n ≥ 0; for negatives the usual extension is (−n)′ = −n′.",
         oeis="A003415",
     ),

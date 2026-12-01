@@ -105,12 +105,12 @@ class Param:
         who = f"{self.name} ({self.label})" if self.label and self.label != self.name else self.name
         if self.type == "int":
             if v.denominator != 1:
-                raise RefError(f"{who} must be an integer, got {_fmt_frac(v)}")
+                raise RefError(f"{who} must be an integer, got {show_number(v)}")
             v = v.numerator
         if self.min is not None and v < self.min:
-            raise RefError(f"{who} must be at least {_fmt_frac(self.min)}, got {_fmt_frac(v)}")
+            raise RefError(f"{who} must be at least {show_number(self.min)}, got {show_number(v)}")
         if self.max is not None and v > self.max:
-            raise RefError(f"{who} must be at most {_fmt_frac(self.max)}, got {_fmt_frac(v)}")
+            raise RefError(f"{who} must be at most {show_number(self.max)}, got {show_number(v)}")
         return v
 
     def coerce(self, v, *, check_prime: bool = True):
@@ -129,7 +129,7 @@ class Param:
                 raise RefError(f"{self.name} must be a number")
             v = self.check_number(Fraction(v))
             if check_prime and self.prime and not _is_prime(int(v)):
-                raise RefError(f"{self.name} must be prime, got {v}")
+                raise RefError(f"{self.name} must be prime, got {show_number(v)}")
             return v
         v = str(v)
         if t == "enum" and v not in (self.choices or ()):
@@ -170,6 +170,16 @@ def _schema_num(v):
     return v if abs(v) < 2**53 else str(v)
 
 
+def show_number(v) -> str:
+    """Short text of an exact number for messages (huge integers are abbreviated)."""
+    v = Fraction(v)
+    if max(abs(v.numerator).bit_length(), v.denominator.bit_length()) > 200:
+        from numlab.core.numbers import frac_approx
+
+        return f"about {frac_approx(v)}"
+    return f"{v.numerator:,}" if v.denominator == 1 else _fmt_frac(v)
+
+
 def _fmt_frac(v) -> str:
     v = Fraction(v)
     return str(v.numerator) if v.denominator == 1 else f"{v.numerator}/{v.denominator}"
@@ -200,6 +210,8 @@ class PropDef:
     kind: str = "builtin"
     hash: str = ""
     params: tuple[Param, ...] = ()
+    # properties this one computes dynamically via r.get(name, **params); part of the version hash
+    uses: tuple[str, ...] = ()
 
     def default_params(self) -> dict:
         return {p.name: p.effective_default() for p in self.params}
@@ -338,10 +350,22 @@ class Registry:
                 raise RefError(f"{name} has no parameter {k!r} (parameters: {', '.join(sorted(known))})")
         vals = {q.name: (q.coerce(given[q.name]) if q.name in given else q.effective_default()) for q in p.params}
         ref = p.ref(vals)
-        if not p.params:
+        # default instances of dependencies whose defaults follow Options are part of the identity
+        dyn = "".join("|" + self.props[cls][d].ref() for d in self._dynamic_deps(cls, name))
+        if not p.params and not dyn:
             return Instance(p, (), ref, p.hash)
-        h = hashlib.sha256(f"{p.hash}|{ref}".encode()).hexdigest()[:24]
+        h = hashlib.sha256(f"{p.hash}|{ref}{dyn}".encode()).hexdigest()[:24]
         return Instance(p, tuple(sorted(vals.items())), ref, h)
+
+    def _dynamic_deps(self, cls: str, name: str) -> tuple[str, ...]:
+        """Transitive dependencies with a setting-backed parameter default."""
+        props, seen, todo = self.props[cls], set(), list(self.props[cls][name].deps)
+        while todo:
+            d = todo.pop()
+            if d not in seen and d in props:
+                seen.add(d)
+                todo.extend(props[d].deps)
+        return tuple(sorted(d for d in seen if any(isinstance(q.default, SettingRef) for q in props[d].params)))
 
     def parse_ref(self, cls: str, ref: str) -> Instance:
         """Parse ``name`` or ``name(k=v, ...)`` (or ``name(v)`` for a one-parameter property).
@@ -412,7 +436,7 @@ class Registry:
         while changed:
             changed = False
             for p in self.props[cls].values():
-                if p.name not in out and out.intersection(p.deps):
+                if p.name not in out and out.intersection(p.deps + p.uses):
                     out.add(p.name)
                     changed = True
         return out
@@ -434,7 +458,7 @@ class Registry:
                     src = textwrap.dedent(inspect.getsource(p.func))
                 except (OSError, TypeError):
                     src = repr(p.func)
-                dep_h = "".join(h(d, stack + (name,)) for d in sorted(p.deps))
+                dep_h = "".join(h(d, stack + (name,)) for d in sorted(p.deps + p.uses))
                 digest = hashlib.sha256(f"{cls}|{name}|{p.version}|{src}|{dep_h}".encode()).hexdigest()[:24]
                 done[name] = digest
                 p.hash = digest
@@ -483,6 +507,7 @@ def prop(
     description: str = "",
     version: int = 1,
     params: list[Param] | tuple[Param, ...] = (),
+    uses: list | tuple = (),
 ):
     assert cost in COSTS, cost
     assert result_type in RESULT_TYPES, result_type
@@ -501,6 +526,7 @@ def prop(
                 description=description or (inspect.getdoc(fn) or ""),
                 version=version,
                 params=tuple(params),
+                uses=tuple(u if isinstance(u, str) else u[0] for u in uses),
             )
         )
         return fn
@@ -563,8 +589,8 @@ class Resolver:
             v = error_value(str(e), "limit")
         except GuardError as e:
             v = error_value(str(e), "guard")
-        except _DepError as e:
-            v = error_value(f"needs {e.args[0]}: {e.args[1]}", "dependency")
+        except _DepError as e:  # a dependency stopped by an Options limit stays a limit (not cached)
+            v = error_value(f"needs {e.args[0]}: {e.args[1]}", "limit" if e.args[2] == "limit" else "dependency")
         except (RecursionError, MemoryError):
             raise
         except RefError as e:
@@ -582,7 +608,7 @@ class Resolver:
             raise AttributeError(name)
         v = self.get(name)
         if is_error(v):
-            raise _DepError(name, v["$error"])
+            raise _DepError(name, v["$error"], v.get("kind"))
         return v
 
 

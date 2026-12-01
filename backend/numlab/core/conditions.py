@@ -96,5 +96,10 @@ def describe(cls: str, c: dict) -> str:
     v = c.get("value")
     if isinstance(v, list):
         v = "[…]"
+    elif isinstance(v, dict) and "$int" in v:
+        v = v["$int"]
+    elif isinstance(v, dict) and "$frac" in v:
+        n, d = (x["$int"] if isinstance(x, dict) and "$int" in x else x for x in (v["$frac"].get("n"), v["$frac"].get("d")))
+        v = f"{n}/{d}"
     s = str(v)
     return f"{label} {OPS[c['op']]} {s if len(s) <= 16 else s[:14] + '…'}"

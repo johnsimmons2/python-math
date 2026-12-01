@@ -473,6 +473,7 @@ def create_app(data_dir=None, settings_override: dict | None = None) -> FastAPI:
         opts.apply(clean)
         with S.compute.lock:  # limit errors were computed under the old values
             S.compute.transient = {k: v for k, v in S.compute.transient.items() if v.get("kind") != "limit"}
+        S.collections.scanner.forget_limited()
         S.store.put_settings(clean)
         if resets:
             S.store.delete_settings(resets + [a for k in resets for a in Settings.aliases(k)])

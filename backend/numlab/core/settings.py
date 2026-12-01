@@ -79,6 +79,8 @@ class SettingDef:
                 if isinstance(v, bool):
                     raise ValueError
                 v = float(v)
+                if v != v or v in (float("inf"), float("-inf")):
+                    raise ValueError
             elif t == "bool":
                 if not isinstance(v, bool):
                     raise ValueError
