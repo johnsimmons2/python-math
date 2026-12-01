@@ -8,6 +8,8 @@ import {
   type IDockviewPanelProps,
 } from "dockview-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useApp } from "../api/live";
+import { currentName } from "../api/props";
 import { api } from "../api/client";
 import { migrateRules } from "../views/rules";
 import { registerInnerDock, scheduleSave, VIEW_PANEL, type CollectionParams } from "../workspace";
@@ -49,6 +51,22 @@ export function CollectionTab(props: IDockviewPanelProps<CollectionParams>) {
     },
     [props.api],
   );
+
+  // keep property references valid when a tab formula is applied to all (renamed) or deleted
+  const meta = useApp((st) => st.meta);
+  useEffect(() => {
+    const all = meta?.props[params.spec.cls ?? "integer"];
+    if (!all) return;
+    const fix = (names?: string[]) => names?.map((n) => currentName(n, all)).filter((n): n is string => !!n);
+    const tableCols = fix(params.tableCols);
+    const tileProps = fix(params.tileProps);
+    const rules = params.rules?.map((r) => ({ ...r, prop: currentName(r.prop, all) ?? r.prop }));
+    const changed =
+      JSON.stringify(tableCols) !== JSON.stringify(params.tableCols) ||
+      JSON.stringify(tileProps) !== JSON.stringify(params.tileProps) ||
+      JSON.stringify(rules) !== JSON.stringify(params.rules);
+    if (changed) update({ tableCols, tileProps, rules });
+  }, [meta]);
 
   const inner = useRef<DockviewApi | null>(null);
   useEffect(

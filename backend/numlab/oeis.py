@@ -36,7 +36,6 @@ import threading
 import time
 import urllib.request
 from array import array
-from collections import Counter
 from functools import reduce
 from pathlib import Path
 
@@ -48,7 +47,7 @@ SOURCES = {
 }
 USER_AGENT = "numlab/0.1 (local single-user math explorer; offline index, no search API use)"
 WINDOW = 3
-MATCHER_VERSION = 2  # bump when matching/scoring changes, so cached results are recomputed
+MATCHER_VERSION = 4  # bump when matching/scoring changes, so cached results are recomputed
 MAX_QUERY_WINDOWS = 400
 COMMON_WINDOW = 3000  # skip windows that hit more sequences than this
 MAX_CANDIDATES = 400
@@ -298,18 +297,27 @@ def match(data_dir, S: list[int], *, total_items: int | None = None, limit: int 
     total_items = total_items or len(S)
     results: dict[int, dict] = {}
     for vi, (vname, V) in enumerate(_variants(S)):
-        votes: Counter = Counter()
-        skipped = 0
+        # Vote for (sequence, offset). A window shared by thousands of sequences (2,3,5 / 1,2,3)
+        # still counts, but only for sequences that line up from their very start (offset 0 at
+        # the query's start), since "starts exactly like the query" is strong evidence.
+        keys = []
         for i in range(min(len(V) - WINDOW + 1, MAX_QUERY_WINDOWS)):
             lo, hi = idx.lookup(window_hash(V[i], V[i + 1], V[i + 2]))
-            if hi - lo > COMMON_WINDOW:
-                skipped += 1
+            if hi == lo:
                 continue
-            for k in range(lo, hi):
-                votes[(int(idx.s[k]), i - int(idx.p[k]))] += 1
+            seqs_i = np.asarray(idx.s[lo:hi], dtype=np.int64)
+            offs = i - np.asarray(idx.p[lo:hi], dtype=np.int64)
+            if hi - lo > COMMON_WINDOW:
+                keep = offs == 0
+                seqs_i, offs = seqs_i[keep], offs[keep]
+            keys.append(seqs_i * 65536 + (offs + 32768))
             if tick and i % 50 == 0:
                 tick()
-        cands = votes.most_common(MAX_CANDIDATES)
+        if not keys:
+            continue
+        uniq, counts = np.unique(np.concatenate(keys), return_counts=True)
+        top = np.argsort(-counts, kind="stable")[:MAX_CANDIDATES]
+        cands = [((int(uniq[k] // 65536), int(uniq[k] % 65536) - 32768), int(counts[k])) for k in top]
         seqs = idx.sequences({a for (a, _), _ in cands})
         for (anum, d), v in cands:
             if anum not in seqs:
@@ -334,19 +342,26 @@ def match(data_dir, S: list[int], *, total_items: int | None = None, limit: int 
                     kind, score = "superset", vr["spec"] * 0.4
             if kind is None or score <= 0:
                 continue
+            by_value = kind in ("same-values", "subset", "superset") and vr is not None
+            # items at the start of the query that this sequence does not explain (it starts later)
+            starts_later = sum(1 for x in V if x < T[0]) if by_value and T else al["start"]
+            # evidence saturates: beyond ~40 strong agreements more terms shouldn't keep outranking
+            confidence = 100 * (1 - math.exp(-score / 60))
             if vi > 0:
-                score *= 0.85  # transformed matches rank below direct ones
+                confidence *= 0.85  # transformed matches rank below direct ones
+            # mild prior for OEIS's core sequences (low A-numbers: A000040, A000045, ...)
+            score = confidence + 15 * max(0.0, 1 - math.log10(anum + 1) / 6)
             prev = results.get(anum)
             if prev and prev["score"] >= score:
                 continue
             checked_upto = al["start"] + al["overlap"]
-            by_value = kind in ("same-values", "subset", "superset") and vr is not None
             results[anum] = {
                 "anum": anum_str(anum),
                 "name": name,
                 "variant": vname,
                 "kind": kind,
                 "score": round(score, 2),
+                "starts_later": starts_later,
                 "stored_terms": len(T),
                 "stored_max": T[-1] if T else None,
                 "alignment": {**al, "offset": d},
@@ -364,7 +379,12 @@ def match(data_dir, S: list[int], *, total_items: int | None = None, limit: int 
                 "preview": T[:24],
                 "_votes": v,
             }
-    ranked = sorted(results.values(), key=lambda r: (-r["score"], r["anum"]))[:limit]
+    def tier(r):
+        if r["kind"] in ("aligned", "same-values"):
+            return 0 if r["starts_later"] == 0 else 1  # explains the set from its first item?
+        return 1 if r["kind"] in ("subset", "superset") else 2
+
+    ranked = sorted(results.values(), key=lambda r: (tier(r), -r["score"], r["anum"]))[:limit]
     for r in ranked:
         r.pop("_votes", None)
     return {"index_version": idx.meta["version"], "sequences": idx.meta["sequences"], "results": ranked}

@@ -1,24 +1,47 @@
 import type { IDockviewPanelProps } from "dockview-react";
 import { useEffect, useMemo, useState, type MouseEvent } from "react";
-import type { PropMeta } from "../api/client";
+import { api, type PropMeta } from "../api/client";
+import { useTabProps } from "../api/props";
+import { FormulaEditor } from "../components/FormulaEditor";
 import { requestValues, useApp, useObjectValues } from "../api/live";
 import { isError, type Wire } from "../api/wire";
 import { IntView, ValueView } from "../components/NumberView";
 import { SubsetDialog } from "../components/SubsetDialog";
 import { PropHover } from "../components/PropLabel";
-import type { InspectorParams } from "../workspace";
+import { openCollection, type InspectorParams } from "../workspace";
 
-function Details({ p }: { p: PropMeta }) {
+function Details({ p, onEdit }: { p: PropMeta; onEdit: () => void }) {
   const custom = p.kind !== "builtin";
+  const [error, setError] = useState<string | null>(null);
+  const act = (f: () => Promise<unknown>) => f().catch((e) => setError(e.message));
   return (
     <div className="prop-details">
-      {p.description && <div>{p.description}</div>}
+      {custom ? <code className="formula-src">{p.source}</code> : p.description && <div>{p.description}</div>}
       <div className="muted small">
-        {custom ? "custom" : "built-in"} · cost: {p.cost}
-        {p.deps.length > 0 && <> · uses {p.deps.join(", ")}</>} · scope: {p.scope}
+        {custom ? (p.kind === "python" ? "Python cell" : "formula") : "built-in"} · cost: {p.cost}
+        {p.deps.length > 0 && <> · uses {p.deps.map((d) => d.split("@")[0]).join(", ")}</>} ·{" "}
+        {p.scope === "global" ? "global" : "this tab only"}
       </div>
       {custom ? (
-        <div className="muted small">Formula editing for custom properties arrives with the formula engine (Phase 2).</div>
+        <div className="row">
+          <button onClick={onEdit}>✎ Edit</button>
+          {p.scope !== "global" && (
+            <button
+              className="primary"
+              title="Make this property part of every Integer, in every tab (values already computed are reused)"
+              onClick={() => act(() => api.formulaPromote(p.name))}
+            >
+              Apply all
+            </button>
+          )}
+          <button
+            className="link"
+            onClick={() => confirm(`Delete the property "${p.display ?? p.name}"?`) && act(() => api.formulaDelete(p.name))}
+          >
+            delete
+          </button>
+          {error && <span className="err">{error}</span>}
+        </div>
       ) : (
         <div className="muted small">Built-in properties are defined in Python modules and can't be edited here.</div>
       )}
@@ -30,30 +53,34 @@ function Details({ p }: { p: PropMeta }) {
 export function InspectorPanel(props: IDockviewPanelProps<InspectorParams>) {
   const { cls, item, sourceTitle, source } = props.params;
   const meta = useApp((s) => s.meta);
+  const visible = useTabProps(cls, source);
+  const [editing, setEditing] = useState<PropMeta | "new" | null>(null);
   const setHover = useApp((s) => s.setHover);
   const rec = useObjectValues(cls, item.id);
   const [filter, setFilter] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const [subset, setSubset] = useState<{ meta: PropMeta; value: Wire } | null>(null);
 
+  const visibleKey = visible.map((p) => p.hash).join(",");
   useEffect(() => {
-    requestValues(cls, [item.id], null, { owner: props.api.id }).catch(() => {});
-  }, [cls, item.id]);
+    requestValues(cls, [item.id], visible.map((p) => p.name), { owner: props.api.id }).catch(() => {});
+  }, [cls, item.id, visibleKey]);
   useEffect(() => () => setHover(null), []);
 
   const groups = useMemo(() => {
     const g = new Map<string, PropMeta[]>();
     const f = filter.toLowerCase();
-    for (const p of meta?.props[cls] ?? []) {
+    const order = (p: PropMeta) => (p.group === "Tab formulas" ? 0 : p.group === "Formulas" ? 1 : 2);
+    for (const p of [...visible].sort((a, b) => order(a) - order(b))) {
       if (f && !p.label.toLowerCase().includes(f) && !p.name.includes(f)) continue;
       if (!g.has(p.group)) g.set(p.group, []);
       g.get(p.group)!.push(p);
     }
     return [...g.entries()];
-  }, [meta, cls, filter]);
+  }, [visible, filter]);
 
-  const total = meta?.props[cls]?.length ?? 0;
-  const done = rec ? Object.keys(rec).length : 0;
+  const total = visible.length;
+  const done = visible.filter((p) => rec?.[p.name] !== undefined).length;
   const retry = (name: string) => requestValues(cls, [item.id], [name], { retry: true, owner: props.api.id });
 
   const enter = (p: PropMeta) => {
@@ -87,13 +114,28 @@ export function InspectorPanel(props: IDockviewPanelProps<InspectorParams>) {
         </div>
         <div className="insp-tools">
           <input placeholder="filter properties…" value={filter} onChange={(e) => setFilter(e.target.value)} />
-          <button disabled title="Formulas arrive in Phase 2: add a formula in x that applies to this tab">
+          <button
+            className={editing === "new" ? "active" : ""}
+            title="Add a property defined by a formula in x (applies to this tab; Apply all makes it global)"
+            disabled={!source}
+            onClick={() => setEditing(editing === "new" ? null : "new")}
+          >
             + formula
           </button>
         </div>
         <div className="muted small hint-line">hover: enlarge matching objects · hold 1.5 s: explanation · click: details · Ctrl+click: objects with this value</div>
       </div>
       <div className="insp-body">
+        {editing && source && (
+          <FormulaEditor
+            key={editing === "new" ? "new" : editing.name}
+            cls={cls}
+            tabId={source}
+            objectId={item.id}
+            existing={editing === "new" ? undefined : editing}
+            onDone={() => setEditing(null)}
+          />
+        )}
         {groups.map(([group, ps]) => {
           const flags = ps.filter((p) => p.result_type === "bool");
           const rows = ps.filter((p) => p.result_type !== "bool");
@@ -116,10 +158,24 @@ export function InspectorPanel(props: IDockviewPanelProps<InspectorParams>) {
                     >
                       <span className="prop-name">
                         <span className="prop-label">{p.label}</span>
+                        {p.scope.startsWith("tab:") && <span className="tab-badge" title="defined in this tab; Apply all makes it global">this tab</span>}
                         {p.cost === "expensive" && <span className="cost">⏱</span>}
                       </span>
                       <span className="prop-val" onClick={(e) => (e.target as HTMLElement).closest("button") && e.stopPropagation()}>
                         <ValueView w={v} type={p.result_type} />
+                        {p.trajectory && v !== undefined && !isError(v) && !item.id.startsWith("h:") && (
+                          <button
+                            className="link steps-btn"
+                            title={`Open the ${p.trajectory.label} of ${item.id} as a new tab`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const t = p.trajectory!;
+                              openCollection({ kind: "sequence", name: t.sequence, params: { [t.param]: item.id } }, `${t.label} from ${item.id}`);
+                            }}
+                          >
+                            steps ↗
+                          </button>
+                        )}
                         {isError(v) && v.kind !== "guard" && (
                           <button className="link" onClick={() => retry(p.name)}>
                             retry
@@ -127,7 +183,7 @@ export function InspectorPanel(props: IDockviewPanelProps<InspectorParams>) {
                         )}
                       </span>
                     </PropHover>
-                    {open === p.name && <Details p={p} />}
+                    {open === p.name && <Details p={p} onEdit={() => setEditing(p)} />}
                   </div>
                 );
               })}
@@ -158,7 +214,7 @@ export function InspectorPanel(props: IDockviewPanelProps<InspectorParams>) {
                   })}
                 </div>
               )}
-              {openFlag && <Details p={openFlag} />}
+              {openFlag && <Details p={openFlag} onEdit={() => setEditing(openFlag)} />}
             </section>
           );
         })}

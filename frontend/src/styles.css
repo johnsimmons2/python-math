@@ -478,3 +478,35 @@ label.inline { display: flex; gap: 6px; align-items: center; color: var(--muted)
 .kind.k-part { color: var(--warn); border-color: rgba(240, 184, 90, 0.5); }
 .oeis-terms .chip.agree { background: var(--true-bg); border-color: rgba(79, 209, 139, 0.45); }
 .oeis-terms .chip.differ { background: var(--only-a-bg); border-color: rgba(229, 72, 77, 0.5); }
+
+/* ---------------------------------------------------------------- formulas, table, metrics */
+.formula-editor { border: 1px solid var(--accent-2); border-radius: 8px; padding: 8px 10px; margin: 8px 0; display: flex; flex-direction: column; gap: 6px; background: var(--panel-2); }
+.fe-name { width: 160px; font-family: var(--mono); }
+.fe-source { width: 100%; font-family: var(--mono); color: var(--text); resize: vertical; }
+.fe-examples { display: flex; flex-wrap: wrap; gap: 4px; }
+.fe-preview { min-height: 20px; }
+.formula-src { display: block; padding: 4px 6px; background: var(--panel-2); border-radius: 4px; white-space: pre-wrap; }
+.tab-badge { margin-left: 6px; font-size: 10px; color: var(--accent); border: 1px solid var(--accent-2); border-radius: 8px; padding: 0 5px; font-weight: normal; }
+.table-view { display: flex; flex-direction: column; gap: 6px; height: 100%; min-height: 360px; }
+.table-tools { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.table-scroll { flex: 1; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
+.data-table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+.data-table th { position: sticky; top: 0; background: var(--panel-2); text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); cursor: pointer; white-space: nowrap; font-weight: 600; z-index: 1; }
+.data-table th.sorted { color: var(--accent); }
+.data-table td { padding: 3px 8px; border-bottom: 1px solid rgba(34, 50, 75, 0.5); height: 28px; white-space: nowrap; max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
+.data-table tbody tr { cursor: pointer; }
+.data-table tbody tr:hover { background: var(--panel-2); }
+.data-table tr.sel { background: rgba(92, 200, 214, 0.12); }
+.data-table tr.big td { font-weight: 700; color: var(--accent); }
+.data-table td.val { font-family: var(--mono); }
+.data-table td.idx { font-size: 11px; }
+.metrics-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 5px 10px; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+.metrics-bar.empty-bar { padding: 2px 10px; }
+.metric-chip { background: var(--panel-2); border: 1px solid var(--line); border-radius: 14px; padding: 2px 10px; }
+.metric-chip b { font-family: var(--mono); }
+.metric-editor { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; border: 1px solid var(--accent-2); border-radius: 8px; padding: 4px 8px; }
+.metric-editor .me-label { width: 120px; }
+.metric-editor .me-expr { width: 200px; font-family: var(--mono); }
+.steps-btn { margin-left: 8px; font-size: 11.5px; }
+.traj-open { margin-bottom: 8px; }
+.traj-open .traj-start { width: 200px; }

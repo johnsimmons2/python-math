@@ -16,7 +16,34 @@ def init_worker(data_dir: str):
     load_all()
 
 
-def compute_props(ctx, cls: str, items: list):
+def _ensure(formulas):
+    if formulas:
+        from numlab.core.formula import ensure_registered
+        from numlab.core.registry import REGISTRY
+
+        ensure_registered(REGISTRY, formulas)
+
+
+def formula_preview(ctx, defn: dict, formulas: list, items: list):
+    """Evaluate a (possibly unsaved) formula on a few objects; returns values + inferred type."""
+    from numlab.core.formula import infer_type, register
+    from numlab.core.registry import REGISTRY, Resolver
+
+    _ensure(formulas)
+    register(REGISTRY, defn, in_worker=True)  # also compiles Python cells (worker only)
+    REGISTRY.finalize()
+    try:
+        vals = []
+        for i, (oid, x) in enumerate(items):
+            ctx.tick(i, len(items))
+            vals.append((oid, Resolver(REGISTRY, defn["cls"], x).get(defn["name"])))
+        return {"values": vals, "result_type": infer_type([v for _, v in vals])}
+    finally:
+        REGISTRY.remove_prop(defn["cls"], defn["name"])
+        REGISTRY.finalize()
+
+
+def compute_props(ctx, cls: str, items: list, formulas: list | None = None):
     """items: [(obj_id, value, [prop names])]. Emits (obj_id, {prop_name: value}) after every
     property (deps included), cheapest properties first, so fast values stream in before slow
     ones. Buffered values are flushed before any slow property starts, so a worker killed
@@ -27,6 +54,7 @@ def compute_props(ctx, cls: str, items: list):
     """
     from numlab.core.registry import COSTS, REGISTRY, Resolver
 
+    _ensure(formulas)
     index = {name: i for i, name in enumerate(REGISTRY.prop_names(cls))}
     cost = {name: COSTS.index(p.cost) for name, p in REGISTRY.props[cls].items()}
     slow = COSTS.index("moderate")
@@ -58,7 +86,7 @@ def compute_props(ctx, cls: str, items: list):
 
 
 def scan_chunk(ctx, cls: str, items: list, props: list[str] | None = None, where: list[dict] | None = None,
-               mode: str = "all", negate: bool = False):
+               mode: str = "all", negate: bool = False, formulas: list | None = None):
     """Evaluate conditions and/or collect property values over a chunk of objects.
 
     Returns {"match": [indices into items], "values": {prop: [value per item]}}. Used by
@@ -67,6 +95,7 @@ def scan_chunk(ctx, cls: str, items: list, props: list[str] | None = None, where
     from numlab.core.conditions import evaluate
     from numlab.core.registry import REGISTRY, Resolver
 
+    _ensure(formulas)
     props = props or []
     index = {name: i for i, name in enumerate(REGISTRY.prop_names(cls))}
 
@@ -194,6 +223,7 @@ TASKS = {
     f.__name__: f
     for f in (
         compute_props,
+        formula_preview,
         scan_chunk,
         oeis_install,
         oeis_match,

@@ -9,6 +9,7 @@ import threading
 from collections import OrderedDict
 from typing import Callable
 
+from numlab.api.formulas import payload as formula_payload
 from numlab.core.numbers import int_id, int_key, is_hash_id, to_wire
 from numlab.core.registry import REGISTRY, error_value
 from numlab.engine.supervisor import Job, JobError, Supervisor
@@ -159,7 +160,7 @@ class ComputeService:
         keymap = {oid: int_key(x) for oid, x in items}
         job = self.sup.submit(
             "compute_props",
-            {"cls": cls, "items": [(oid, x, requested[oid]) for oid, x in items]},
+            {"cls": cls, "items": [(oid, x, requested[oid]) for oid, x in items], "formulas": formula_payload(cls, names)},
             pool=pool,
             priority=priority,
             owner=owner,

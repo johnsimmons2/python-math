@@ -102,7 +102,11 @@ def padic_valuation(n, r, *, p):
 def multiplicative_order(n, r, *, a): ...   # GuardError when gcd(a, n) != 1
 ```
 
-- `Param` fields: `name`, `type` (`int` | `str` | `enum`), `default`, `min` / `max`, `choices` (for enum), `prime=True` (validated), `label` and `description`.
+- `Param` fields:
+  - `name` and `type`: `int`, `rational` (an exact fraction, e.g. 3/2), `str` or `enum`;
+  - `default`: a literal, or **`setting("…")`**, which takes the default from the Options menu (§5b);
+  - `min` / `max`, and `choices` for enum;
+  - `prime=True` (validated), `label` and `description`.
 - Labels are templates, so `v_{p}(n)` becomes `v_3(n)` for an instance.
 - Validation happens on the server when an instance is created. Bad values return a 422 with a readable message.
 
@@ -127,16 +131,72 @@ def multiplicative_order(n, r, *, a): ...   # GuardError when gcd(a, n) != 1
 
 - **Default instance:** every parameterized property shows its default instance automatically, e.g. `n mod 4`, `v_2(n)` and `order of 10 mod n` (the decimal period).
 - **Tab-scoped instances:** in the inspector, a parameterized row has a **+ chip** ("add v_p for p = …"). The new instance appears in that tab only, matching Phase 2's tab overlay model.
+- **One collapsible row per property** (decided): in the inspector and pickers, every instance of a parameterized property sits under a single row, e.g. `v_p(n)` ▸ p = 2, 3, 5.
+  - Collapsed, the row shows the default instance's value and "+N more".
+  - Expanded, it shows one sub-row per parameter value.
+  - Adding many values never floods the list, so there's **no hard cap**. A soft limit per domain comes from Options (§5b).
+- **Populating the row: individual values or a domain** (§4.4). The row's **+** field accepts:
+  - a single value (`3`);
+  - a list (`{2, 3, 5, 7}`);
+  - a range in interval notation with a step (`[1,5];1`, `(1,3];0.5`);
+  - any union of these.
+  Each resulting value becomes a tab-scoped instance. The row remembers the domain text, so it can be edited later, e.g. `[1,5];1` changed to `[1,12];1`.
+- **Viewing a populated row as a table:** an expanded row is the parameter sweep, a small parameter-value → result table for the selected object. Each cell is cached like any value. Statistics and the graph can later use that row's domain as an axis.
 - **Global instances:** "Apply all" moves an instance into a `prop_instances(cls, ref)` table, so every tab lists it. This is the same promotion path Phase 2 builds for formula properties. Coordinate so both use the same overlay/promotion code (§9).
 - **Pickers:** the property pickers (highlight rules, tile properties, graph rules, stats) list instances with a "+ new instance…" entry that shows the parameter form.
 
-### 4.4 Formulas and rules
+### 4.4 Parameter domains (values or ranges)
+
+**Syntax** (whitespace ignored):
+
+```
+domain   := part ( ("∪" | "|" | "U") part )*
+part     := interval [ ";" step ] | "{" value ("," value)* "}" | value
+interval := ("[" | "(") lower "," upper ("]" | ")")      [ = closed (inclusive), ( = open (exclusive)
+step     := value                                         default 1, must be > 0
+value    := a numeric expression from the existing parser: 7, -3, 1/2, 0.5, 1e3, 2^10, 3!
+```
+
+| Input | Values |
+|---|---|
+| `[1,5];1` | 1, 2, 3, 4, 5 |
+| `[1,5]` | 1, 2, 3, 4, 5 (step defaults to 1) |
+| `(1,5)` | 2, 3, 4 |
+| `(1,3];0.5` | 3/2, 2, 5/2, 3 |
+| `[0,1];1/3` | 0, 1/3, 2/3, 1 (exact, no floating drift) |
+| `{2,3,5,7}` | 2, 3, 5, 7 |
+| `[2,20] \| {97}` | 2 … 20 and 97 |
+| `12` | 12 |
+
+**Semantics:**
+- Values are generated from the lower bound in exact rational steps: lower, lower + step, …. Open bounds drop an endpoint only when it is hit exactly.
+- `(1,3];0.5` starts at 1, excludes it because the bound is open, and continues 1.5, 2, 2.5, 3.
+- Duplicates are removed, and the result is sorted.
+
+**Checked against the parameter's type and constraints:**
+- An `int` parameter rejects non-integer values or steps with a clear message, e.g. "p must be an integer; (1,3];0.5 produces 3/2".
+- `rational` parameters accept them.
+- Out-of-range values are rejected.
+- Constraint filters such as `prime=True` *filter* instead of failing: `p ∈ [2,20]` keeps 2, 3, 5, 7, 11, 13, 17, 19, with a note "12 non-prime values skipped".
+
+**Errors:**
+- An empty result, e.g. `(1,1)`, gives "this domain contains no values".
+- Reversed bounds or a non-positive step give "lower bound must not exceed upper", or "step must be > 0".
+- A domain larger than the Options limit "max values per domain" (default 200) gives "this domain has 10,000 values; the limit is 200 (change it in Options)".
+
+**Implementation:**
+- `core/domains.py`: `parse_domain(text, param) -> list[value]`.
+- The same Lark expression grammar is used for bounds and steps.
+- It is shared by the inspector + field, the sweep, the pickers, and later the Phase 2 formula language, e.g. `max(A.mod(m) for m in [2,12])`.
+- It is mirrored in TS for instant preview of "→ 5 values" while typing, with the server as the authority.
+
+### 4.5 Formulas and rules
 
 - **Syntax:** `A.padic_valuation(p=3)`, `A.mod(m=6) == B.mod(m=6)`, `x.order(a=2)`. Positional arguments are allowed when there's one parameter: `A.mod(6)`.
 - **Prefetch:** the compiler collects refs, not just names, so the graph view prefetches exactly the instances a rule needs.
 - **Server-side formulas (Phase 2)** use the same `parse_ref`.
 
-### 4.5 Docs
+### 4.6 Docs
 
 - Docs are per *property*, not per instance.
 - The hover card and the property page show a **Parameters** section with each parameter's description and range, and list the instances in use.
@@ -156,7 +216,7 @@ def multiplicative_order(n, r, *, a): ...   # GuardError when gcd(a, n) != 1
 - `scans._numeric_summary` already keeps means exact (`Fraction(sum, n)`). Means, medians of rationals, and abundancy-style values are returned as `$frac`, so the toggle works in Statistics and Compare too.
 
 **Frontend:**
-- **`<FracView>`** (inside `ValueView` / `NumberView`) shows the decimal by default. **Clicking toggles to the exact fraction** `n⁄d`, shown with big-number abbreviations and click-to-expand as elsewhere.
+- **`<FracView>`** (inside `ValueView` / `NumberView`) shows the decimal by default (**decided: decimal first**). **Clicking toggles to the exact fraction** `n⁄d`, shown with big-number abbreviations and click-to-expand as elsewhere.
 - **Which form is the default:** a small ⇄ icon on hover shows the value can toggle. The chosen form is remembered per property in `localStorage`, and a global setting flips the default for all properties.
 - **"If one exists":** only exact rationals get the toggle. Floats from inherently irrational quantities (log10, sqrt, approximations) show as decimals with no toggle. The rule is that exact values are typed `rational`, never `float`.
 - **Formula engine:** `/` currently returns a float when division isn't exact. It will return an exact rational (a BigInt numerator/denominator pair), so connection rules like `A / B == 3/2` are exact. Tooltips and graph explanations show fractions through the same component. This overlaps Phase 2 (§9).
@@ -170,6 +230,42 @@ def multiplicative_order(n, r, *, a): ...   # GuardError when gcd(a, n) != 1
   - chart tooltips.
 
 ---
+
+## 5b. App-wide Options menu (configurable limits)
+
+All tunable limits live in one **Options** tab, opened from ⚙ in the status bar. It replaces today's small engine popover and is extensible in the same way as properties.
+
+- **Settings registry:**
+  - Modules declare settings next to their code, e.g. `setting("aliquot.max_steps", int, default=500, min=1, max=10**6, label=…, description=…)`.
+  - Engine settings move into the same registry: inactivity timeout, max runtime, worker memory cap, worker counts, which take effect after a restart.
+  - Values persist in the existing `settings` table.
+  - `GET /api/settings` returns the schema and values, grouped by section; `PUT` validates them.
+- **The Options tab:**
+  - sections with a form field per setting, its description, a "default: …" hint and a reset button;
+  - a search box;
+  - fields that need a restart are marked;
+  - the layout history and watchdog test buttons move here from the popover.
+- **Initial sections:**
+  - **Engine:** inactivity timeout (30 s), max runtime, worker memory cap, interactive / batch workers.
+  - **Iteration limits:**
+    - aliquot `max_steps` (500) and `max_term_digits` (60);
+    - Collatz / Lychrel / persistence step caps;
+    - totient-iteration cap.
+  - **Size guards:** today's hard-coded caps become settings:
+    - divisor-list cap (100,000 divisors);
+    - semiperfect check limit (n ≤ 10⁸);
+    - π(n) limit (10⁹);
+    - Armstrong digit limit (10,000);
+    - prime-coordinates largest prime (10⁷);
+    - partition-count limit;
+    - max input bits for parsed values.
+  - **Parameters:** max values per domain (200).
+  - **Display:** default fraction form (decimal), hover-card delay (1.5 s), graph node limit default (150).
+- **Settings as parameter defaults:**
+  - A parameter whose default is `setting("aliquot.max_steps")` reads the current option when its *default instance* is resolved.
+  - The canonical ref always records the **effective value**, e.g. `aliquot_kind(max_digits=60,max_steps=500)`. Changing the option therefore creates a different instance with its own cache, and old cached results are never mislabeled.
+  - Explicit instances, e.g. raising `max_steps` to 5000 for one number, are unaffected.
+- **Guards:** a guard reads its limit from settings and names the setting in its message, e.g. "divisor list capped at 100,000 (Options → Size guards)".
 
 ## 6. Property catalog
 
@@ -226,7 +322,11 @@ Columns: result type · cost · parameters · OEIS reference to check. "fact." m
 
 **M6. Dynamics (guarded and ticking, like Collatz steps)**
 - `collatz_peak` · A025586; `collatz_stopping_time` · A126241
-- `aliquot_kind` (terminating / perfect / amicable / sociable / unknown with a step cap) and `aliquot_length`
+- `aliquot_kind(max_steps, max_term_digits)`. Both defaults come from **Options → Iteration limits** (500 steps, 60 digits).
+  - Results: terminating, perfect, amicable, sociable, or **unknown**, reported with where it stopped ("still running after 500 steps; term has 61 digits").
+  - The limits are needed because every step factors the current term, and open cases like 276 (one of the "Lehmer five": 276, 552, 564, 660, 966) grow past 100 digits, where factoring takes minutes to hours.
+  - Being parameters, the limits can be raised for one number, and each setting is cached separately.
+  - Related: `aliquot_length(max_steps, max_term_digits)`, and an **aliquot trajectory** sequence (like Collatz) so the path opens as a tab.
 - `amicable_partner` · A063990
 - `totient_iterations` · A003434
 - `lychrel_steps`, reverse-and-add with a cap · A033665
@@ -238,12 +338,18 @@ Columns: result type · cost · parameters · OEIS reference to check. "fact." m
 - `goldbach_partitions` (even n, using the prime store) · A002375
 - `is_polygonal(s)` (default s = 5, pentagonal) · A000326 for s = 5; `is_centered_polygonal(s)`; `is_tetrahedral` · A000292; `is_star_number` · A003154
 
-**Not properties: new sequences.** "Is n a record?" depends on every smaller number, so these become tab sources:
-- highly composite · A002182;
-- superabundant · A004394;
-- record prime gaps · A002386;
-- amicable pairs;
-- the prime signature representatives · A025487.
+**Not properties: new sequences.** "Is n a record?" depends on every smaller number, so these become tab sources. **Live or precomputed, case by case:**
+
+| Sequence | How | Why |
+|---|---|---|
+| highly composite · A002182 | **live** | generated directly from non-increasing exponent patterns over the first primes; no scan of every integer |
+| superabundant · A004394 | **live** | same exponent-pattern generation |
+| prime signature representatives · A025487 | **live** | products of primorials, generated directly |
+| aliquot / Collatz trajectories | **live** | one path per start value |
+| amicable pairs, sociable cycles | **precomputed** | need σ(n) for *every* n ≤ N. A numba divisor-sum sieve writes a dense σ store (like the prime blocks) that is reused for abundance scans |
+| record prime gaps · A002386 | **precomputed** | derived from the prime blocks as they are sieved; stored next to them |
+
+Everything computed, live or precomputed, is cached (`seq_cache` or the dense stores), so repeat requests are instant.
 
 **Formula functions** (callable in rules and Phase 2 formulas, implemented on the server and in the TS evaluator where cheap):
 - `is_prime(x)`, `legendre(a, p)`, `order(a, n)`, `v(p, x)`, `mod`, `isqrt`, `digits(x, b)`, `numerator(q)` and `denominator(q)`.
@@ -254,6 +360,19 @@ Columns: result type · cost · parameters · OEIS reference to check. "fact." m
 ## 7. Testing
 
 - **Known values:** each new property is checked against its first terms. They come from sympy where it has the function, or from short literal OEIS term lists in the test file, typed in and verified by hand. The app never fetches OEIS at test time.
+- **Domains:**
+  - every example in the §4.4 table;
+  - open and closed endpoints;
+  - exact rational steps;
+  - unions and dedupe;
+  - int parameters rejecting fractional values;
+  - prime filtering with the skipped count;
+  - empty, reversed, step ≤ 0 and over-limit errors.
+- **Settings:**
+  - schema and validation;
+  - persistence;
+  - setting-backed defaults changing the canonical ref;
+  - guards reading limits.
 - **Parameterized properties:**
   - ref parsing, canonicalization and validation errors;
   - distinct hashes per instance;
@@ -275,21 +394,24 @@ Columns: result type · cost · parameters · OEIS reference to check. "fact." m
 
 1. **Groundwork:**
    - the configurable Vite port;
-   - `Param` and refs in the registry;
+   - `Param` (including `rational` and `setting(...)` defaults) and refs in the registry;
+   - the **settings registry and Options tab** (§5b), moving today's engine settings and hard-coded guards into it;
+   - `core/domains.py` domain parsing (§4.4), with tests;
    - `parse_ref` wired into values, conditions, stats, groupby and compare;
    - the `rational` type with wire, msgpack and `FracView`;
    - `mod(m)` and `padic_valuation(p)` as the first parameterized properties;
    - M1 properties and docs.
 2. **M2 multiplicative structure:** properties and docs.
 3. **Parameter UI:**
-   - the inspector + chip;
+   - one collapsible row per parameterized property, populated from the + field with single values, lists or domains (§4.4), with a live "→ N values" preview;
+   - the expanded row as a parameter → result table;
    - tab-scoped instances;
    - instance pickers in rules, tiles, stats and graph;
    - `A.prop(p=3)` in the formula language;
    - exact rationals in the TS evaluator.
 4. **M3 modular** and **M4 prime families.**
 5. **M5 digits** and **M6 dynamics.**
-6. **M7 combinatorial**, plus the record-setter **sequences**.
+6. **M7 combinatorial**, plus the record-setter **sequences**: live generators and the σ-sieve dense store.
 7. **Rebase, run the full suites and merge** into the main line after the OEIS work lands.
 
 Milestones 2 and later depend only on 1. Milestone 3 is the only one that touches Phase 2's areas (the formula engine and tab overlays), so time it to coordinate (§9).
@@ -307,9 +429,10 @@ Milestones 2 and later depend only on 1. Milestone 3 is the only one that touche
 
 ---
 
-## 10. Open questions
+## 10. Decisions (2026-11-25)
 
-1. **Default fraction display:** decimal-first (proposed) or fraction-first?
-2. **Instance limit:** should tabs cap how many instances of one parameterized property they keep (e.g. 20), to keep pickers readable?
-3. **Aliquot step cap:** 276 is a famous open case. Is a step cap of a few hundred with an "unknown" result acceptable?
-4. **Sequences:** should record-setting sequences (highly composite, …) be computed live up to a bound, or precomputed and stored like the prime store?
+1. **Fraction display:** decimal first; click toggles to the exact fraction; the choice is remembered per property.
+2. **Instances:** no hard cap. Each parameterized property is one collapsible row, populated with individual values, lists or interval domains with a step, e.g. `[1,5];1` or `(1,3];0.5` (§4.3, §4.4). Domain size is limited only by an Options setting.
+3. **Aliquot limits:** `max_steps` and `max_term_digits` parameters, with defaults set in the **Options menu** next to the watchdog timeout (§5b). It returns an honest "unknown" result, and there's an aliquot trajectory sequence (§6, M6).
+5. **Options menu:** one app-wide Options tab backed by a settings registry. It holds engine settings, iteration limits, size guards, domain limits and display defaults (§5b).
+4. **Sequences:** a mix of live and precomputed, chosen per sequence (table in §6). Everything is cached.

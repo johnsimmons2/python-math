@@ -46,7 +46,8 @@ def digit_sum(n, p):
     return sum(d * s.count(str(d)) for d in range(1, 10))
 
 
-@prop("integer", result_type="int", cost="trivial", group="Digits", label="digital root", deps=["digit_sum"])
+@prop("integer", result_type="int", cost="trivial", group="Digits", label="digital root", deps=["digit_sum"],
+      trajectory={"sequence": "digit_sum_chain", "param": "start", "label": "digit-sum chain"})
 def digital_root(n, p):
     """Repeated digit sum until one digit remains (legacy: last of digital_residues)."""
     if n == 0:
@@ -241,7 +242,8 @@ def divisor_sum(n, p):
     return reduce(mul, ((q ** (e + 1) - 1) // (q - 1) for q, e in p.factorization), 1)
 
 
-@prop("integer", result_type="int", cost="moderate", group="Divisors", label="aliquot sum", deps=["divisor_sum"])
+@prop("integer", result_type="int", cost="moderate", group="Divisors", label="aliquot sum", deps=["divisor_sum"],
+      trajectory={"sequence": "aliquot", "param": "start", "label": "aliquot sequence"})
 def aliquot_sum(n, p):
     """Sum of proper divisors, σ(n) − n."""
     return p.divisor_sum - n
@@ -401,7 +403,8 @@ def is_perfect(n, p):
 
 
 # =============================================================================== dynamics
-@prop("integer", result_type="int", cost="cheap", group="Dynamics", label="Collatz steps")
+@prop("integer", result_type="int", cost="cheap", group="Dynamics", label="Collatz steps",
+      trajectory={"sequence": "collatz", "param": "start", "label": "Collatz trajectory"})
 def collatz_steps(n, p):
     """Steps of n → n/2 or 3n+1 until reaching 1."""
     _positive(n, "Collatz steps")
@@ -411,4 +414,17 @@ def collatz_steps(n, p):
         n = n >> 1 if n % 2 == 0 else 3 * n + 1
         steps += 1
         t()
+    return steps
+
+
+@prop("integer", result_type="int", cost="moderate", group="Dynamics", label="totient iterations",
+      trajectory={"sequence": "totient_chain", "param": "start", "label": "totient chain"})
+def totient_iterations(n, p):
+    """Applications of φ needed to reach 1 (n, φ(n), φ(φ(n)), …)."""
+    _positive(n, "totient iterations")
+    steps = 0
+    while n != 1:
+        n = reduce(mul, (q ** (e - 1) * (q - 1) for q, e in ((int(q), int(e)) for q, e in flint.fmpz(n).factor())), 1)
+        steps += 1
+        tick()
     return steps

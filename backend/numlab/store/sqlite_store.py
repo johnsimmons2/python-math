@@ -66,6 +66,12 @@ CREATE TABLE IF NOT EXISTS prop_docs (
     updated_at REAL NOT NULL,
     PRIMARY KEY (cls, name)
 );
+CREATE TABLE IF NOT EXISTS formulas (
+    name TEXT PRIMARY KEY,
+    cls TEXT NOT NULL,
+    def TEXT NOT NULL,
+    updated_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -281,6 +287,16 @@ class Store:
             )
         else:
             self._write("DELETE FROM prop_docs WHERE cls=? AND name=?", [(cls, name)], wait=True)
+
+    def get_formulas(self) -> list[dict]:
+        return [json.loads(r[0]) for r in self._conn().execute("SELECT def FROM formulas ORDER BY updated_at")]
+
+    def put_formula(self, d: dict):
+        self._write("INSERT OR REPLACE INTO formulas(name, cls, def, updated_at) VALUES (?,?,?,?)",
+                    [(d["name"], d["cls"], json.dumps(d), time.time())], wait=True)
+
+    def delete_formula(self, name: str):
+        self._write("DELETE FROM formulas WHERE name=?", [(name,)], wait=True)
 
     def get_settings(self) -> dict:
         return {k: json.loads(v) for k, v in self._conn().execute("SELECT key, value FROM settings")}

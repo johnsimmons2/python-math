@@ -21,6 +21,8 @@ export function LauncherPanel(props: IDockviewPanelProps) {
   const [seqName, setSeqName] = useState("primes");
   const [seqParams, setSeqParams] = useState<Record<string, string>>({});
   const [anum, setAnum] = useState("");
+  const [traj, setTraj] = useState("collatz");
+  const [trajStart, setTrajStart] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ msg: string; size?: boolean } | null>(null);
 
@@ -34,6 +36,16 @@ export function LauncherPanel(props: IDockviewPanelProps) {
       setError({ msg: e.message });
     } finally {
       setBusy(false);
+    }
+  };
+
+  const openTrajectory = async () => {
+    setError(null);
+    try {
+      const start = await parseOne(trajStart);
+      await open({ kind: "sequence", name: traj, params: { start } });
+    } catch (e: any) {
+      setError({ msg: e.message });
     }
   };
 
@@ -79,6 +91,27 @@ export function LauncherPanel(props: IDockviewPanelProps) {
         <button className="tool-card" onClick={() => openPropExplorer(props.api.id)}>
           <b>ⓘ Properties explorer</b>
           <span className="muted small">Browse and search every property, read how each is calculated, add notes and sections, edit documentation.</span>
+        </button>
+      </div>
+      <div className="row traj-open">
+        <select value={traj} onChange={(e) => setTraj(e.target.value)}>
+          {(meta?.sequences ?? [])
+            .filter((s) => s.params.some((p) => p.name === "start"))
+            .map((s) => (
+              <option key={s.name} value={s.name}>
+                {s.label} from
+              </option>
+            ))}
+        </select>
+        <input
+          className="traj-start"
+          placeholder="e.g. 27, 1e6 + 1, 2^20"
+          value={trajStart}
+          onChange={(e) => setTrajStart(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && openTrajectory()}
+        />
+        <button disabled={!trajStart.trim() || busy} onClick={openTrajectory}>
+          Open
         </button>
       </div>
       <div className="row oeis-open">

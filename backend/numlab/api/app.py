@@ -14,7 +14,9 @@ from pydantic import BaseModel
 from numlab import __version__
 from numlab.api.scans import Scanner
 from numlab.api.services import CollectionService, ComputeService, Hub, Objects, UserError, job_listener
+from numlab.api.formulas import payload as formula_payload
 from numlab.core.expr import ExprError, SizeError
+from numlab.core.formula import FormulaError
 from numlab.core.numbers import to_wire
 from numlab.core.registry import DOC_FIELDS, REGISTRY, default_doc
 from numlab.engine.supervisor import JobError, Supervisor
@@ -63,6 +65,23 @@ class StatsIn(SpecIn):
 
 class OeisMatchIn(SpecIn):
     limit: int = 10_000
+
+
+class FormulaIn(BaseModel):
+    cls: str = "integer"
+    display: str = ""
+    source: str
+    kind: str = "formula"
+    scope: str = "global"
+    label: str | None = None
+    result_type: str | None = None
+    ids: list[str] = []
+
+
+class MetricsIn(SpecIn):
+    metrics: list[dict]
+    scope: str = "global"  # tab:<id> so tab formulas resolve
+    sample: int = 10_000
 
 
 class GroupIn(SpecIn):
@@ -115,6 +134,10 @@ def create_app(data_dir=None, settings_override: dict | None = None) -> FastAPI:
         S.collections.scanner = Scanner(S.collections, S.sup, S.store, S.settings)
         S.collections.data_dir = data_dir
         S.oeis_job = None
+        from numlab.api import formulas as formulas_mod
+
+        formulas_mod.MANAGER = formulas_mod.Formulas(S.store)
+        S.formulas = formulas_mod.MANAGER
         S.store.register_props([p.meta() for ps in REGISTRY.props.values() for p in ps.values()])
 
         async def probe_gpu():
@@ -134,6 +157,7 @@ def create_app(data_dir=None, settings_override: dict | None = None) -> FastAPI:
 
     @app.exception_handler(UserError)
     @app.exception_handler(ExprError)
+    @app.exception_handler(FormulaError)
     async def _user_error(request: Request, exc: Exception):
         return JSONResponse({"error": str(exc), "size": isinstance(exc, SizeError)}, status_code=422)
 
@@ -281,6 +305,101 @@ def create_app(data_dir=None, settings_override: dict | None = None) -> FastAPI:
             raise HTTPException(404, str(e)) from None
         return to_wire(s)
 
+    # ------------------------------------------------------------------ user-defined properties
+    def _meta_changed():
+        S.hub.broadcast({"type": "meta"})
+
+    @app.get("/api/formulas")
+    def list_formulas():
+        return {"formulas": list(S.formulas.defs.values())}
+
+    @app.post("/api/formulas/preview")
+    async def preview_formula(body: FormulaIn):
+        d = _build_formula(body, preview=True)
+        objs = [(i, S.objects.resolve(body.cls, i)) for i in body.ids[:20]]
+        job = S.sup.submit("formula_preview", {"defn": d, "formulas": formula_payload(body.cls, d["deps_map"].values()), "items": objs},
+                           label="formula preview")
+        res = await asyncio.wrap_future(job.future)
+        return {"values": {oid: to_wire(v) for oid, v in res["values"]}, "result_type": res["result_type"], "deps": d["deps_map"]}
+
+    @app.post("/api/formulas")
+    def create_formula(body: FormulaIn):
+        meta = S.formulas.define(_build_formula(body), replace=False)
+        _meta_changed()
+        return meta
+
+    @app.put("/api/formulas/{name}")
+    def update_formula(name: str, body: FormulaIn):
+        cur = S.formulas.defs.get(name)
+        if not cur:
+            raise HTTPException(404, f"no formula {name}")
+        d = _build_formula(body)
+        if d["name"] != name:
+            raise UserError("renaming isn't supported here; create a new formula instead")
+        meta = S.formulas.define(d, replace=True)
+        _meta_changed()
+        return meta
+
+    @app.delete("/api/formulas/{name}")
+    def delete_formula(name: str):
+        try:
+            S.formulas.delete(name)
+        except KeyError:
+            raise HTTPException(404, f"no formula {name}") from None
+        _meta_changed()
+        return {"ok": True}
+
+    @app.post("/api/formulas/{name}/promote")
+    def promote_formula(name: str, body: dict | None = None):
+        try:
+            meta = S.formulas.promote(name, (body or {}).get("display"))
+        except KeyError:
+            raise HTTPException(404, f"no formula {name}") from None
+        _meta_changed()
+        return meta
+
+    def _build_formula(body, preview=False) -> dict:
+        try:
+            d = S.formulas.build(body.cls, body.display if not preview else (body.display or "preview"), body.source, body.kind,
+                                 body.scope, body.label, body.result_type)
+        except FormulaError as e:
+            raise UserError(str(e)) from None
+        if preview:
+            d = {**d, "name": f"__preview_{abs(hash((body.source, body.scope))) % 10**9}"}
+        return d
+
+    @app.post("/api/collections/metrics")
+    async def tab_metrics(body: MetricsIn):
+        import hashlib
+
+        spec = S.collections.normalize(body.spec)
+        cls = spec["cls"]
+        temp, metrics = [], []
+        for m in body.metrics:
+            if m.get("agg") not in ("count", "share", "sum", "mean", "min", "max"):
+                raise UserError("aggregate must be count, share, sum, mean, min or max")
+            item = {"id": m.get("id"), "agg": m["agg"]}
+            for part in ("expr", "where"):
+                src = (m.get(part) or "").strip()
+                if not src:
+                    continue
+                if part == "expr" and m["agg"] in ("count", "share"):
+                    continue
+                name = "__m_" + hashlib.sha1(f"{body.scope}|{src}".encode()).hexdigest()[:12]
+                try:
+                    deps = S.formulas._user_deps(cls, "formula", src, body.scope, exclude=None)
+                except FormulaError as e:
+                    raise UserError(f"{part} of '{m.get('label') or m.get('id')}': {e}") from None
+                temp.append({"name": name, "cls": cls, "display": name, "label": name, "kind": "formula", "source": src,
+                             "scope": body.scope, "result_type": "int", "deps_map": deps})
+                item[f"{part}_prop"] = name
+            if m["agg"] in ("sum", "mean", "min", "max") and "expr_prop" not in item:
+                raise UserError(f"'{m.get('label') or m['agg']}' needs an expression")
+            metrics.append(item)
+        uniq = list({d["name"]: d for d in temp}.values())
+        deps_payload = formula_payload(cls, [v for d in uniq for v in d["deps_map"].values()])
+        return await S.collections.scanner.metrics(spec, metrics, deps_payload + uniq, max(100, min(body.sample, 200_000)), body.owner)
+
     @app.post("/api/collections/stats")
     async def stats(body: StatsIn):
         spec = S.collections.normalize(body.spec)
@@ -316,10 +435,13 @@ def create_app(data_dir=None, settings_override: dict | None = None) -> FastAPI:
         defaults = default_doc(cls, name)
         stored = S.store.get_prop_doc(cls, name)
         override, updated = stored if stored else ({}, None)
-        try:
-            code = textwrap.dedent(inspect.getsource(p.func))
-        except (OSError, TypeError):
-            code = None
+        if p.kind != "builtin":
+            code = p.source
+        else:
+            try:
+                code = textwrap.dedent(inspect.getsource(p.func))
+            except (OSError, TypeError):
+                code = None
         defaults = {**defaults, "extra": []}
         return {
             "meta": p.meta(),

@@ -54,9 +54,14 @@ class PropDef:
     group: str = "General"
     description: str = ""
     version: int = 1
-    scope: str = "global"
-    kind: str = "builtin"
+    scope: str = "global"  # "global" or "tab:<tab id>"
+    kind: str = "builtin"  # builtin | formula | python
     hash: str = ""
+    source: str | None = None  # formula / python source for user-defined properties
+    # for measures of an iterated process: the sequence that lists the steps, e.g.
+    # {"sequence": "collatz", "param": "start", "label": "Collatz trajectory"}
+    trajectory: dict | None = None
+    display: str | None = None  # user-facing name (internal name may carry an @tab suffix)
 
     def meta(self) -> dict:
         return {
@@ -71,6 +76,9 @@ class PropDef:
             "scope": self.scope,
             "kind": self.kind,
             "hash": self.hash,
+            "display": self.display or self.name,
+            "source": self.source,
+            "trajectory": self.trajectory,
         }
 
 
@@ -124,6 +132,10 @@ class Registry:
         self.props[p.cls][p.name] = p
         self._finalized = False
 
+    def remove_prop(self, cls: str, name: str):
+        self.props.get(cls, {}).pop(name, None)
+        self._finalized = False
+
     def prop(self, cls: str, name: str) -> PropDef:
         try:
             return self.props[cls][name]
@@ -159,12 +171,17 @@ class Registry:
                 if name in stack:
                     raise ValueError(f"dependency cycle: {' -> '.join(stack + (name,))}")
                 p = props[name]
-                try:
-                    src = textwrap.dedent(inspect.getsource(p.func))
-                except (OSError, TypeError):
-                    src = repr(p.func)
                 dep_h = "".join(h(d, stack + (name,)) for d in sorted(p.deps))
-                digest = hashlib.sha256(f"{cls}|{name}|{p.version}|{src}|{dep_h}".encode()).hexdigest()[:24]
+                if p.kind != "builtin":
+                    # user-defined: identity is the source + what it reads, NOT its name or scope,
+                    # so promoting a tab formula to global ("Apply all") reuses cached values
+                    digest = hashlib.sha256(f"{cls}|{p.kind}|{p.source}|{dep_h}".encode()).hexdigest()[:24]
+                else:
+                    try:
+                        src = textwrap.dedent(inspect.getsource(p.func))
+                    except (OSError, TypeError):
+                        src = repr(p.func)
+                    digest = hashlib.sha256(f"{cls}|{name}|{p.version}|{src}|{dep_h}".encode()).hexdigest()[:24]
                 done[name] = digest
                 p.hash = digest
                 return digest
@@ -211,6 +228,7 @@ def prop(
     group: str = "General",
     description: str = "",
     version: int = 1,
+    trajectory: dict | None = None,
 ):
     assert cost in COSTS, cost
     assert result_type in RESULT_TYPES, result_type
@@ -228,6 +246,7 @@ def prop(
                 group=group,
                 description=description or (inspect.getdoc(fn) or ""),
                 version=version,
+                trajectory=trajectory,
             )
         )
         return fn

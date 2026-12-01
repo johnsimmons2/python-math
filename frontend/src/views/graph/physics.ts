@@ -132,6 +132,7 @@ type Ctx = {
   sizes: Map<number, number>;
   pins: (i: number) => [number, number] | null;
   order: number;
+  targetX?: (i: number) => number; // non-value layouts also hold their x shape
 };
 
 function makeSim(ctx: Ctx, start: Pos): { sim: Simulation<SNode, undefined>; nodes: SNode[] } {
@@ -166,7 +167,7 @@ function makeSim(ctx: Ctx, start: Pos): { sim: Simulation<SNode, undefined>; nod
     .force("charge", forceManyBody<SNode>().strength(-sp * 1.6).distanceMax(sp * 6))
     .force("collide", forceCollide<SNode>(sp / 2).strength(1).iterations(3))
     .force("rows", forceY<SNode>((d) => ctx.targetY(d.i)).strength(0.015 + 0.4 * ctx.order))
-    .force("center", forceX<SNode>(0).strength(0.02))
+    .force("center", ctx.targetX ? forceX<SNode>((d) => ctx.targetX!(d.i)).strength(0.02 + 0.4 * ctx.order) : forceX<SNode>(0).strength(0.02))
     .force("cycles", cluster)
     .alphaDecay(0.028)
     .stop();
@@ -299,7 +300,17 @@ export function useForceLayout(opts: {
       return;
     }
     const t0 = performance.now(), dur = 550;
+    let finished = false;
+    // if animation frames are throttled (hidden pane), land on the target anyway
+    const fallback = setTimeout(() => {
+      if (finished) return;
+      cancelAnimationFrame(raf.current);
+      finished = true;
+      publish(target, false);
+      after?.();
+    }, dur + 400);
     const step = () => {
+      if (finished) return;
       const t = Math.min(1, (performance.now() - t0) / dur);
       const e = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
       const x = new Float64Array(target.x.length), y = new Float64Array(target.y.length);
@@ -309,7 +320,11 @@ export function useForceLayout(opts: {
       }
       publish({ x, y }, t < 1);
       if (t < 1) raf.current = requestAnimationFrame(step);
-      else after?.();
+      else {
+        finished = true;
+        clearTimeout(fallback);
+        after?.();
+      }
     };
     raf.current = requestAnimationFrame(step);
   };
@@ -367,6 +382,7 @@ export function useForceLayout(opts: {
       sizes,
       pins: (i) => optsRef.current.pins(i),
       order: opts.order,
+      targetX: base.mode !== "value" ? (i) => base.x[i] : undefined,
       targetY: (i) => (sizes.get(comp[i])! > 1 ? rowSum.get(comp[i])![0] / rowSum.get(comp[i])![1] : base.y[i]),
     };
     ctxRef.current = ctx;

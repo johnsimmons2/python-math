@@ -12,6 +12,7 @@ import math
 from collections import Counter
 from fractions import Fraction
 
+from numlab.api.formulas import payload as formula_payload
 from numlab.core.conditions import describe as describe_cond
 from numlab.core.numbers import int_key, to_wire
 from numlab.core.registry import REGISTRY, is_error
@@ -35,7 +36,8 @@ class Scanner:
         self._filter_tasks: dict[str, asyncio.Task] = {}
 
     # ------------------------------------------------------------------ chunk runner
-    async def _run_chunks(self, base, cls, ranges, owner, label, *, props=None, where=None, mode="all", negate=False):
+    async def _run_chunks(self, base, cls, ranges, owner, label, *, props=None, where=None, mode="all", negate=False,
+                          extra_formulas=None):
         """ranges: list of (offset, count) in the base collection. Yields per-range results in order."""
         sem = asyncio.Semaphore(max(2, self.settings.batch_workers * 2))
         out: list = [None] * len(ranges)
@@ -46,9 +48,11 @@ class Scanner:
             nonlocal failed
             async with sem:
                 vals = await self.col.window(base, off, cnt, owner)
+                names = list(props or []) + [c["prop"] for c in (where or [])]
                 job = self.sup.submit(
                     "scan_chunk",
-                    {"cls": cls, "items": vals, "props": props or [], "where": where, "mode": mode, "negate": negate},
+                    {"cls": cls, "items": vals, "props": props or [], "where": where, "mode": mode, "negate": negate,
+                     "formulas": (extra_formulas or []) + formula_payload(cls, names)},
                     pool="batch",
                     priority=15,
                     owner=owner,
@@ -73,7 +77,9 @@ class Scanner:
         rows = []
         keys = [int_key(x) for x in vals]
         for name, col in columns.items():
-            d = REGISTRY.prop(cls, name)
+            d = REGISTRY.props.get(cls, {}).get(name)
+            if d is None:  # temporary (metric) expressions are not persisted
+                continue
             if d.cost in ("moderate", "expensive"):
                 rows.extend((d.hash, k, v) for k, v in zip(keys, col))
         self.store.put_values(rows)
@@ -186,6 +192,52 @@ class Scanner:
                 for _, g in ordered[:max_groups]
             ],
         }
+
+    # ------------------------------------------------------------------ tab metrics
+    async def metrics(self, spec: dict, metrics: list[dict], temp_defs: list[dict], sample: int, owner):
+        """Aggregate formula expressions over the collection (sampled when large)."""
+        cls = spec["cls"]
+        n = await self.col.length(spec, owner)
+        pieces, sampled = self._ranges(n, "all", 0, 0, sample)
+        props = [d["name"] for d in temp_defs]
+        out, failed = await self._run_chunks(spec, cls, pieces, owner, "tab metrics", props=props, extra_formulas=temp_defs)
+        cols: dict[str, list] = {p: [] for p in props}
+        scanned = 0
+        for _, vals, res in out:
+            if res is None:
+                continue
+            scanned += len(vals)
+            for p in props:
+                cols[p].extend(res["values"][p])
+        results = []
+        for m in metrics:
+            ex = cols.get(m.get("expr_prop")) if m.get("expr_prop") else None
+            wh = cols.get(m.get("where_prop")) if m.get("where_prop") else None
+            rows = range(scanned)
+            if wh is not None:
+                rows = [i for i in rows if wh[i] is True]
+            agg = m["agg"]
+            value, note = None, None
+            if agg == "count":
+                value = len(rows)
+            elif agg == "share":
+                value = len(rows) / scanned if scanned else None
+            else:
+                nums = [ex[i] for i in rows if ex is not None and isinstance(ex[i], (int, float)) and not isinstance(ex[i], bool)]
+                undefined = len(rows) - len(nums)
+                if nums:
+                    if agg == "sum":
+                        value = sum(nums)
+                    elif agg == "mean":
+                        value = sum(nums) / len(nums) if all(isinstance(v, float) for v in nums) else sum(nums) / len(nums)
+                    elif agg == "min":
+                        value = min(nums)
+                    elif agg == "max":
+                        value = max(nums)
+                if undefined:
+                    note = f"{undefined:,} undefined"
+            results.append({"id": m["id"], "value": to_wire(value), "count": len(rows), "note": note})
+        return {"length": n, "scanned": scanned, "sampled": sampled, "failed": failed, "results": results}
 
     # ------------------------------------------------------------------ statistics
     async def stats(self, spec: dict, props: list[str], scope: str, offset: int, limit: int, sample: int, owner):
