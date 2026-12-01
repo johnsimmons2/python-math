@@ -296,7 +296,7 @@ class CollectionService:
         self.objects = objects
         self.settings = settings
         self._window_cache: OrderedDict = OrderedDict()
-        self._block_jobs: dict[int, Job] = {}
+        self._block_jobs: dict = {}  # prime block number, or ("aliquot", number)
         self._gen_jobs: dict[str, Job] = {}
 
     @staticmethod
@@ -338,6 +338,11 @@ class CollectionService:
                     if p.follows_setting and not (p.default.definition.min <= v <= p.default.definition.max):
                         d = p.default.definition
                         raise UserError(f"{p.label} must be from {d.min:,} to {d.max:,}")
+                if p.min is not None or p.max is not None:
+                    if v is None:
+                        raise UserError(f"{p.label} is required")
+                    if not ((p.min is None or v >= p.min) and (p.max is None or v <= p.max)):
+                        raise UserError(f"{p.label} must be from {p.min:,} to {p.max:,}")
                 params[p.name] = v
             if seq.special == "primes":
                 if params.get("count"):
@@ -441,11 +446,34 @@ class CollectionService:
             if k not in self.primes.counts:
                 self.primes.add_block(k, j.future.result())
 
+    async def _ensure_aliquot_blocks(self, upto: int, owner):
+        from numlab.store.aliquot import SPAN, missing_blocks
+
+        jobs = []
+        for k in await asyncio.to_thread(missing_blocks, self.data_dir, upto):
+            j = self._block_jobs.get(("aliquot", k))
+            if j is None or j.state in ("failed", "cancelled", "done"):  # done but missing: deleted since
+                j = self._block_jobs[("aliquot", k)] = self.sup.submit(
+                    "aliquot_block", {"k": k}, pool="batch", priority=5, owner=owner,
+                    label=f"divisor sums in [{k * SPAN:,}, {(k + 1) * SPAN:,})")
+            jobs.append(j)
+        for j in jobs:
+            await asyncio.wrap_future(j.future)
+
+    async def _ensure_required(self, kind: str, upto: int, owner):
+        if kind == "primes":
+            await self._ensure_prime_blocks(self.primes.missing_blocks_for_value(upto), owner)
+        else:
+            await self._ensure_aliquot_blocks(upto, owner)
+
     async def _generated(self, spec: dict, owner) -> list[int]:
         h = self.spec_hash(spec)
         data = await asyncio.to_thread(self.store.get_seq, h)
         if data is not None:
             return data
+        seq = REGISTRY.sequences[spec["name"]]
+        if seq.requires:
+            await self._ensure_required(*seq.requires(spec["params"]), owner)
         j = self._gen_jobs.get(h)
         if j is None or j.state in ("failed", "cancelled"):
             j = self.sup.submit(

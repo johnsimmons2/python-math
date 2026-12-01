@@ -181,6 +181,12 @@ def sieve_block(ctx, k: int):
     return write_block(_data_dir, k, tick=lambda done, total: ctx.tick(done, total))
 
 
+def aliquot_block(ctx, k: int):
+    from numlab.store.aliquot import write_block
+
+    return write_block(_data_dir, k, tick=lambda done, total: ctx.tick(done, total))
+
+
 def parse_values(ctx, text: str, max_bits: int, force: bool = False):
     from numlab.core.expr import parse_values as pv
 
@@ -247,6 +253,7 @@ TASKS = {
         sequence_window,
         sequence_generate,
         sieve_block,
+        aliquot_block,
         parse_values,
         gpu_info,
         debug_hang,

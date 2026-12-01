@@ -290,6 +290,8 @@ class SequenceParam:
     type: str = "int"  # int | str
     default: Any = None  # or setting("key") to follow an Options value
     description: str = ""
+    min: int | None = None  # a parameter with a range must be given
+    max: int | None = None
 
     @property
     def follows_setting(self) -> bool:
@@ -310,6 +312,8 @@ class SequenceDef:
     term: Callable | None = None
     generate: Callable | None = None
     length: Callable[[dict], int] | None = None
+    # Dense blocks a generated sequence reads: params -> ("primes" | "aliquot", largest n needed)
+    requires: Callable[[dict], tuple[str, int]] | None = None
     special: str | None = None  # e.g. "primes": handled by the dense prime store
 
     def meta(self) -> dict:

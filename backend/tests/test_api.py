@@ -320,3 +320,19 @@ def test_aliquot_sequence_limits(client):
         client.put("/api/settings", json={"limits.aliquot_max_steps": None})
     assert describe(start=276, max_steps=3).json()["title"] == "Aliquot sequence (276, 3)"
     assert describe(start=276, max_term_digits=10**9).status_code == 422
+
+
+def test_record_sequences(client):
+    def window(name, limit=20, **params):
+        spec = {"kind": "sequence", "name": name, "params": params}
+        r = client.post("/api/collections/window", json={"spec": spec, "limit": limit})
+        assert r.status_code == 200, r.text
+        return [i["v"] for i in r.json()["items"]]
+
+    assert window("highly_composite", count=8) == [1, 2, 4, 6, 12, 24, 36, 48]
+    assert window("amicable_pairs", upto=3000) == [220, 284, 1184, 1210, 2620, 2924]  # sieves a block of s(n) first
+    assert window("sociable_cycles", upto=20_000) == [12496, 14288, 15472, 14536, 14264]
+    assert window("record_prime_gaps", upto=1000) == [2, 3, 7, 23, 89, 113, 523, 887]
+    for name, bad in (("amicable_pairs", {"upto": 10**12}), ("amicable_pairs", {"upto": ""}), ("highly_composite", {"count": 0})):
+        r = client.post("/api/collections/describe", json={"spec": {"kind": "sequence", "name": name, "params": bad}})
+        assert r.status_code == 422, (name, bad)
