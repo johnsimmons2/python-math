@@ -10,6 +10,7 @@ import { CompareTab } from "./panels/CompareTab";
 import { OptionsTab } from "./panels/OptionsTab";
 import { PropDocTab } from "./panels/PropDocTab";
 import { PropExplorer } from "./panels/PropExplorer";
+import { MatrixTab } from "./matrix/MatrixTab";
 import { InspectorPanel } from "./panels/InspectorPanel";
 import { LauncherPanel } from "./panels/LauncherPanel";
 import { ClosableTab } from "./panels/tabs";
@@ -23,6 +24,7 @@ const components = {
   options: guarded(OptionsTab, "options"),
   propdoc: guarded(PropDocTab, "property page"),
   propexplorer: guarded(PropExplorer, "properties explorer"),
+  matrixlab: guarded(MatrixTab, "matrix lab"),
 };
 
 function GroupActions(props: IDockviewHeaderActionsProps) {

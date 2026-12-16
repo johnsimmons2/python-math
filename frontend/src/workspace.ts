@@ -265,3 +265,17 @@ export function collectionTabs(): { id: string; title: string }[] {
   if (!dock) return [];
   return dock.panels.filter((p) => p.api.component === "collection").map((p) => ({ id: p.id, title: p.api.title ?? p.id }));
 }
+
+/** Open a new matrix-lab tab; replaces the "New tab" page it was opened from. */
+export function openMatrixLab(replacePanelId?: string) {
+  if (!dock) return;
+  const ref = replacePanelId ?? dock.activePanel?.id;
+  dock.addPanel({
+    id: uid("mx"),
+    component: "matrixlab",
+    title: "▦ Matrix lab",
+    params: {},
+    position: ref ? { referencePanel: ref, direction: "within" } : undefined,
+  });
+  if (replacePanelId) dock.getPanel(replacePanelId)?.api.close();
+}

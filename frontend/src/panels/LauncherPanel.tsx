@@ -2,7 +2,7 @@ import type { IDockviewPanelProps } from "dockview-react";
 import { useState } from "react";
 import { api, ApiError, type CollectionSpec } from "../api/client";
 import { useApp } from "../api/live";
-import { openCollection, openPropExplorer } from "../workspace";
+import { openCollection, openMatrixLab, openPropExplorer } from "../workspace";
 
 const PRESETS: { label: string; spec: CollectionSpec }[] = [
   { label: "Primes ≤ 1,000", spec: { kind: "sequence", name: "primes", params: { upto: 1000 } } },
@@ -91,6 +91,10 @@ export function LauncherPanel(props: IDockviewPanelProps) {
         <button className="tool-card" onClick={() => openPropExplorer(props.api.id)}>
           <b>ⓘ Properties explorer</b>
           <span className="muted small">Browse and search every property, read how each is calculated, add notes and sections, edit documentation.</span>
+        </button>
+        <button className="tool-card" onClick={() => openMatrixLab(props.api.id)}>
+          <b>▦ Matrix lab</b>
+          <span className="muted small">Build matrices, vectors and higher-rank tensors with exact entries, wire them through operators and equations, and see shape errors as you connect.</span>
         </button>
       </div>
       <div className="row traj-open">
