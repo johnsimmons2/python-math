@@ -6,7 +6,7 @@ import type { Shape, Tensor } from "./tensor";
 import { OP_BY_KEY, defaultParams } from "./ops";
 import * as X from "./mexpr";
 
-export type NodeBase = { id: string; label: string; x: number; y: number; slice?: number[] };
+export type NodeBase = { id: string; label: string; x: number; y: number; slice?: number[]; fan?: boolean };
 export type ValueNode = NodeBase & { kind: "value"; shape: Shape; data: string[] };
 export type OpNode = NodeBase & { kind: "op"; op: string; params: Record<string, string> };
 export type ExprNode = NodeBase & { kind: "expr"; text: string };

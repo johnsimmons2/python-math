@@ -520,6 +520,72 @@ def create_app(data_dir=None, settings_override: dict | None = None) -> FastAPI:
         S.store.put_prop_doc(cls, name, {})
         return _prop_doc(cls, name)
 
+    # ------------------------------------------------------------------ matrix-lab operator documentation
+    # Same wiki as the properties: defaults in numlab/modules/matrix_ops_docs.py, edits in the
+    # store under the pseudo-class "matrix_op".
+    def _op_doc(key: str) -> dict:
+        from numlab.modules import matrix_ops_docs as M
+
+        base = M.OP_DOCS.get(key)
+        if base is None:
+            raise HTTPException(404, f"unknown operator {key}")
+        defaults = {f: (M.links_text(base["links"]) if f == "links" else base[f]) for f in M.OP_DOC_FIELDS}
+        stored = S.store.get_prop_doc("matrix_op", key)
+        override, updated = stored if stored else ({}, None)
+        doc = {**defaults, **override}
+        return {
+            "key": key,
+            "label": base["label"],
+            "symbol": base["symbol"],
+            "group": base["group"],
+            "related": base["related"],
+            "defaults": defaults,
+            "doc": doc,
+            "links": M.parse_links(doc["links"]),
+            "edited": sorted(override),
+            "updated_at": updated,
+        }
+
+    @app.get("/api/opdocs")
+    def all_op_docs():
+        from numlab.modules.matrix_ops_docs import OP_DOCS
+
+        return {"docs": [_op_doc(k) for k in OP_DOCS]}
+
+    @app.get("/api/opdocs/{key}")
+    def get_op_doc(key: str):
+        return _op_doc(key)
+
+    @app.put("/api/opdocs/{key}")
+    def put_op_doc(key: str, body: dict):
+        from numlab.modules.matrix_ops_docs import OP_DOC_FIELDS, parse_links
+
+        cur = _op_doc(key)
+        override = {k: v for k, v in cur["doc"].items() if k in cur["edited"]}
+        for f in OP_DOC_FIELDS:
+            if f not in body:
+                continue
+            v = body[f]
+            if not isinstance(v, str):
+                raise UserError(f"{f} must be text")
+            if f == "links":
+                try:
+                    parse_links(v)
+                except ValueError as e:
+                    raise UserError(str(e)) from None
+            if v != cur["defaults"][f]:
+                override[f] = v
+            else:
+                override.pop(f, None)
+        S.store.put_prop_doc("matrix_op", key, override)
+        return _op_doc(key)
+
+    @app.delete("/api/opdocs/{key}")
+    def reset_op_doc(key: str):
+        _op_doc(key)
+        S.store.put_prop_doc("matrix_op", key, {})
+        return _op_doc(key)
+
     # ------------------------------------------------------------------ objects & values
     @app.post("/api/values")
     def values(body: ValuesIn):

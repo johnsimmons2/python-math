@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useAllDocs, type PropDoc } from "../api/docs";
 import { useApp } from "../api/live";
 import { EditMode, ViewMode } from "./PropDocTab";
+import { OpExplorer, OPS_CLASS } from "../matrix/OpExplorer";
 
 export type PropExplorerParams = { cls?: string; selected?: string | null; query?: string; mode?: "view" | "edit" };
 
@@ -51,7 +52,7 @@ export function PropExplorer(props: IDockviewPanelProps<PropExplorerParams>) {
   const [group, setGroup] = useState<string | null>(null);
   const [cost, setCost] = useState<string | null>(null);
   const [editedOnly, setEditedOnly] = useState(false);
-  const docs = useAllDocs(cls);
+  const docs = useAllDocs(cls === OPS_CLASS ? "integer" : cls);
 
   useEffect(() => {
     props.api.updateParameters({ cls, selected, query, mode });
@@ -86,19 +87,25 @@ export function PropExplorer(props: IDockviewPanelProps<PropExplorerParams>) {
     if (!selected && results.length) setSelected(results[0].d.meta.name);
   }, [results.length]);
 
+  const classSelect = (
+    <select value={cls} onChange={(e) => (setCls(e.target.value), setSelected(null))} title="What to browse">
+      {classes.map((c) => (
+        <option key={c} value={c}>
+          {c} properties
+        </option>
+      ))}
+      <option value={OPS_CLASS}>matrix-lab operators</option>
+    </select>
+  );
+  if (cls === OPS_CLASS) return <OpExplorer classSelect={classSelect} query={query} setQuery={setQuery} />;
+
   return (
     <div className="panel prop-explorer">
       <div className="px-list">
         <div className="px-search">
           <input autoFocus placeholder="Search properties, descriptions, notes, code…" value={query} onChange={(e) => setQuery(e.target.value)} />
           <div className="px-filters">
-            {classes.length > 1 && (
-              <select value={cls} onChange={(e) => (setCls(e.target.value), setSelected(null))}>
-                {classes.map((c) => (
-                  <option key={c}>{c}</option>
-                ))}
-              </select>
-            )}
+            {classSelect}
             <select value={group ?? ""} onChange={(e) => setGroup(e.target.value || null)}>
               <option value="">all groups</option>
               {groups.map((g) => (

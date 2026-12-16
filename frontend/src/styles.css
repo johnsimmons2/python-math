@@ -551,3 +551,20 @@ label.inline { display: flex; gap: 6px; align-items: center; color: var(--muted)
 .inst-preview { min-height: 18px; overflow-wrap: anywhere; }
 .add-instance { padding: 6px 12px; max-width: 360px; }
 .rules-foot .add-instance, .stats-controls .add-instance { padding: 0; }
+
+/* ---------------------------------------------------------------- operator docs (matrix lab) */
+.op-help {
+  display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; margin-left: 4px;
+  border-radius: 50%; border: 1px solid var(--accent-2); color: var(--accent); font-size: 10px; font-weight: 700;
+  cursor: help; vertical-align: middle; flex: none; line-height: 1; user-select: none;
+}
+.op-help:hover, .op-help:focus { background: var(--accent-2); color: #fff; outline: none; }
+.op-sym { font-family: var(--mono); color: var(--accent); min-width: 1.4em; text-align: center; }
+.op-sym.big { font-size: 26px; min-width: 1.6em; }
+.op-card .card-head b { font-size: 14px; }
+.card-sec.clamp6 { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+.card-sec.prose { white-space: pre-wrap; }
+.op-example { font-family: var(--mono); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin: 0; white-space: pre-wrap; }
+.op-links { margin: 0; padding-left: 18px; }
+.op-links li { margin: 2px 0; }
+textarea.mono { font-family: var(--mono); }

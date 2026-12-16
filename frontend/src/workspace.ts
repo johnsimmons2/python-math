@@ -279,3 +279,22 @@ export function openMatrixLab(replacePanelId?: string) {
   });
   if (replacePanelId) dock.getPanel(replacePanelId)?.api.close();
 }
+
+/** Open (or focus) the wiki page of a matrix-lab operator. */
+export function openOpDoc(key: string, mode: "view" | "edit" = "view") {
+  if (!dock) return;
+  const id = `opdoc:${key}`;
+  const existing = dock.getPanel(id);
+  if (existing) {
+    existing.api.updateParameters({ key, mode });
+    existing.api.setActive();
+    return;
+  }
+  dock.addPanel({
+    id,
+    component: "opdoc",
+    title: `ⓘ ${key}`,
+    params: { key, mode },
+    position: dock.activePanel ? { referencePanel: dock.activePanel.id, direction: "within" } : undefined,
+  });
+}

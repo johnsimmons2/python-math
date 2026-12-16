@@ -11,6 +11,8 @@ import {
   cellOf,
   CH,
   CW,
+  FAN_LABEL,
+  fanSlot,
   DETAIL_ZOOM,
   HEAD,
   hue,
@@ -315,6 +317,7 @@ export function MatrixCanvas({ state, results, update, onDropItem, fitSignal }: 
             wireHover={wireTarget?.to === n.id ? wireTarget : null}
             onDown={(e) => onNodeDown(e, n)}
             onOutDown={(e) => onOutDown(e, n)}
+            onToggleFan={() => update({ nodes: stateRef.current.nodes.map((m) => (m.id === n.id ? { ...m, fan: !m.fan } : m)) })}
           />
         ))}
       </div>
@@ -348,9 +351,10 @@ type NodeProps = {
   wireHover: { port: number; check: WireCheck } | null;
   onDown: (e: React.PointerEvent) => void;
   onOutDown: (e: React.PointerEvent) => void;
+  onToggleFan: () => void;
 };
 
-function NodeView({ n, r, b, detail, zoom, fmt, selected, wireHover, onDown, onOutDown }: NodeProps) {
+function NodeView({ n, r, b, detail, zoom, fmt, selected, wireHover, onDown, onOutDown, onToggleFan }: NodeProps) {
   const def = n.kind === "op" ? OP_BY_KEY.get(n.op) : undefined;
   const color =
     n.kind === "value" ? `hsl(${hue(n.label)} 55% 52%)` : n.kind === "op" ? "hsl(190 45% 48%)" : "hsl(275 45% 60%)";
@@ -364,7 +368,8 @@ function NodeView({ n, r, b, detail, zoom, fmt, selected, wireHover, onDown, onO
     wireHover ? (wireHover.check.ok && wireHover.port >= 0 ? "drop-ok" : "drop-bad") : "",
   ].join(" ");
   const t = r?.t;
-  const layers = Math.min(3, b.layers - 1);
+  const layers = b.fan ? 0 : Math.min(3, b.layers - 1);
+  const fannable = !!b.shape && b.shape.length > 2;
   const layerStep = Math.max(8, 8 / zoom);
   const symbol = def?.symbol ?? (n.kind === "expr" ? "=" : "");
   const caption = n.kind === "value" ? "" : r?.caption ?? (def?.name || "");
@@ -372,20 +377,56 @@ function NodeView({ n, r, b, detail, zoom, fmt, selected, wireHover, onDown, onO
   const s = (px: number) => px / zoom;
 
   return (
-    <div className={cls} style={{ left: n.x, top: n.y, ["--c" as any]: color }} data-node={n.id} onPointerDown={onDown}>
+    <div
+      className={cls}
+      style={{ left: n.x, top: n.y, ["--c" as any]: color }}
+      data-node={n.id}
+      onPointerDown={onDown}
+      onDoubleClick={(e) => {
+        if (!fannable) return;
+        e.stopPropagation();
+        onToggleFan();
+      }}
+      title={fannable ? (n.fan ? "Double-click to stack the slices again" : "Double-click to fan out every slice") : undefined}
+    >
       {detail && (
         <div className="mx-head" style={{ height: HEAD }}>
           <b>{n.label}</b>
           {symbol && <span className="mx-sym">{symbol}</span>}
           {caption && <span className="mx-cap">{n.kind === "op" ? `= ${caption}` : caption}</span>}
-          {b.shape && b.shape.length > 2 && <span className="mx-slice">[{sliceOffset(b.shape, n.slice).index.join(",")},:,:]</span>}
+          {fannable && !b.fan && <span className="mx-slice">[{sliceOffset(b.shape!, n.slice).index.join(",")},:,:]</span>}
+          {fannable && (
+            <button
+              className="mx-fan-btn"
+              onPointerDown={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
+              onClick={onToggleFan}
+              title={b.fan ? "Stack the slices into one view" : "Show every 2-D slice side by side"}
+            >
+              {b.fan ? "▣ stack" : "⧉ fan out"}
+            </button>
+          )}
         </div>
       )}
-      <div className="mx-body" style={{ top: HEAD, width: b.w, height: b.h }}>
+      <div className={`mx-body${b.fan ? " fan" : ""}`} style={{ top: HEAD, width: b.w, height: b.h }}>
         {Array.from({ length: layers }, (_, k) => (
           <div key={k} className="mx-layer" style={{ left: (k + 1) * layerStep, top: -(k + 1) * layerStep, width: b.w, height: b.h }} />
         ))}
-        {detail && t ? (
+        {b.fan ? (
+          Array.from({ length: b.fan.count }, (_, k) => {
+            const slot = fanSlot(b.fan!, b.shape!, k);
+            return (
+              <div key={k} className="mx-fan-slice" style={{ left: slot.x, top: slot.y, width: b.fan!.sw }}>
+                <div className="mx-fan-label" style={{ height: FAN_LABEL, fontSize: detail ? 11 : Math.min(s(10), FAN_LABEL) }}>
+                  [{slot.index.join(", ")}, :, :]
+                </div>
+                <div className="mx-fan-box" style={{ height: b.fan!.sh }}>
+                  {detail && t ? <Cells t={t} b={b} slice={slot.index} fmt={fmt} /> : <div className="mx-rect" />}
+                </div>
+              </div>
+            );
+          })
+        ) : detail && t ? (
           <Cells t={t} b={b} slice={n.slice} fmt={fmt} />
         ) : detail ? (
           <div className="mx-empty">
@@ -410,6 +451,7 @@ function NodeView({ n, r, b, detail, zoom, fmt, selected, wireHover, onDown, onO
       {detail && (
         <div className="mx-foot" style={{ top: HEAD + b.h + 3 }}>
           {hard ? <span className="mx-err-inline">✕ {err}</span> : <span className="muted">{sizeText(b.shape)}</span>}
+          {b.fan && b.fan.count < b.fan.total && <span className="mx-err-inline"> · first {b.fan.count} of {b.fan.total} slices</span>}
         </div>
       )}
       {Array.from({ length: inputs(n) }, (_, k) => {

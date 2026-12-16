@@ -19,7 +19,14 @@ export function grid(shape: Shape): { rows: number; cols: number; layers: number
   return { rows, cols, layers: T.size(shape.slice(0, -2)) };
 }
 
-export type Box = { w: number; h: number; rows: number; cols: number; layers: number; shape: Shape | null };
+export const FAN_GAP = 22; // space between fanned-out slices
+export const FAN_LABEL = 18; // index caption above each slice
+export const MAX_FAN = 64; // slices drawn when a tensor is fanned out
+
+/** Fanned-out layout: one 2-D slice per leading index, in a grid (rank 4: rows = axis 0, columns = axis 1). */
+export type Fan = { count: number; total: number; cols: number; rows: number; sw: number; sh: number };
+
+export type Box = { w: number; h: number; rows: number; cols: number; layers: number; shape: Shape | null; fan: Fan | null };
 
 export function nodeShape(n: LabNode, r?: Result): Shape | null {
   if (n.kind === "value") return n.shape;
@@ -28,14 +35,26 @@ export function nodeShape(n: LabNode, r?: Result): Shape | null {
 
 export function box(n: LabNode, r?: Result): Box {
   const shape = nodeShape(n, r);
-  if (!shape) return { w: CW * 2, h: CH * 2, rows: 0, cols: 0, layers: 1, shape: null };
+  if (!shape) return { w: CW * 2, h: CH * 2, rows: 0, cols: 0, layers: 1, shape: null, fan: null };
   const g = grid(shape);
-  return {
-    w: CW * Math.max(1, Math.min(g.cols, MAX_CELLS)),
-    h: CH * Math.max(1, Math.min(g.rows, MAX_CELLS)),
-    ...g,
-    shape,
-  };
+  const sw = CW * Math.max(1, Math.min(g.cols, MAX_CELLS));
+  const sh = CH * Math.max(1, Math.min(g.rows, MAX_CELLS));
+  if (!n.fan || shape.length <= 2) return { w: sw, h: sh, ...g, shape, fan: null };
+  const count = Math.min(g.layers, MAX_FAN);
+  let cols: number;
+  if (shape.length === 4 && shape[1] <= 8 && g.layers <= MAX_FAN) cols = shape[1];
+  else if (shape.length === 3) cols = Math.min(count, 8);
+  else cols = Math.ceil(Math.sqrt(count));
+  const rows = Math.ceil(count / cols);
+  const fan: Fan = { count, total: g.layers, cols, rows, sw, sh };
+  return { w: cols * sw + (cols - 1) * FAN_GAP, h: rows * (sh + FAN_LABEL) + (rows - 1) * FAN_GAP, ...g, shape, fan };
+}
+
+/** Where slice k sits inside a fanned body, and its leading index. */
+export function fanSlot(f: Fan, shape: Shape, k: number) {
+  const c = k % f.cols;
+  const r = Math.floor(k / f.cols);
+  return { x: c * (f.sw + FAN_GAP), y: r * (f.sh + FAN_LABEL + FAN_GAP), index: T.unravel(k, shape.slice(0, -2)) };
 }
 
 export const inputs = (n: LabNode) => (n.kind === "op" ? OP_BY_KEY.get(n.op)?.inputs.length ?? 0 : 0);

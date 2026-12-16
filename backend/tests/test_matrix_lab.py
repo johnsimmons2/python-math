@@ -299,3 +299,60 @@ def test_entry_parsing(tmp_path):
     # display text parses back to the same value
     again = run_ts(tmp_path, [{"kind": "parse", "text": r["text"]} for r in g if r["value"]])
     assert [r["value"] for r in again] == [r["value"] for r in g if r["value"]]
+
+
+# ------------------------------------------------------------------ operator wiki
+
+def test_every_operator_has_a_wiki_page(tmp_path):
+    from numlab.modules.matrix_ops_docs import OP_DOCS, OP_DOC_FIELDS
+
+    node, esbuild = shutil.which("node"), FRONTEND / "node_modules" / "esbuild" / "bin" / "esbuild"
+    if not node or not esbuild.exists():
+        pytest.skip("node or the frontend's esbuild is not installed")
+    src, out = tmp_path / "k.mjs", tmp_path / "k.out.mjs"
+    src.write_text(
+        f'import {{ OPS }} from {json.dumps(SRC + "/ops.ts")};\n'
+        f'import {{ FUNCS }} from {json.dumps(SRC + "/mexpr.ts")};\n'
+        "console.log(JSON.stringify({ ops: OPS.map((o) => [o.key, o.symbol]), funcs: Object.values(FUNCS).map((f) => f.op).filter(Boolean) }));\n",
+        encoding="utf-8",
+    )
+    subprocess.run([node, str(esbuild), str(src), "--bundle", "--platform=node", "--format=esm", "--log-level=error", f"--outfile={out}"], check=True)
+    ts = json.loads(subprocess.run([node, str(out)], check=True, capture_output=True, text=True, encoding="utf-8").stdout)
+
+    keys = {k for k, _ in ts["ops"]}
+    assert set(OP_DOCS) == keys | {"equation"}
+    for k, sym in ts["ops"]:
+        assert OP_DOCS[k]["symbol"] == sym, k  # the page shows the same symbol as the node
+    assert set(ts["funcs"]) <= keys  # every equation function's ? opens a real page
+    for k, d in OP_DOCS.items():
+        for f in ("summary", "definition", "shape", "label", "symbol", "group"):
+            assert d[f].strip(), (k, f)
+        assert d["links"] and all(u.startswith("https://en.wikipedia.org/wiki/") for _, u in d["links"]), k
+        assert set(d["related"]) <= set(OP_DOCS), k
+    assert set(OP_DOC_FIELDS) == {"summary", "definition", "shape", "example", "notes", "links"}
+
+
+def test_operator_wiki_api(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from numlab.api.app import create_app
+
+    app = create_app(tmp_path / "data", {"interactive_workers": 1, "batch_workers": 1, "inactivity_timeout": 3})
+    with TestClient(app) as c:
+        docs = c.get("/api/opdocs").json()["docs"]
+        mul = next(d for d in docs if d["key"] == "mul")
+        assert mul["label"] == "Multiply" and mul["edited"] == []
+        assert ["Matrix multiplication", "https://en.wikipedia.org/wiki/Matrix_multiplication"] in mul["links"]
+
+        r = c.put("/api/opdocs/mul", json={"notes": "my note", "links": "Mine | https://example.org/x\nhttps://example.org/y"}).json()
+        assert r["doc"]["notes"] == "my note" and r["edited"] == ["links", "notes"]
+        assert r["links"] == [["Mine", "https://example.org/x"], ["https://example.org/y", "https://example.org/y"]]
+        assert c.get("/api/opdocs/mul").json()["doc"]["notes"] == "my note"
+        # a field set back to its built-in text is no longer an edit
+        r = c.put("/api/opdocs/mul", json={"notes": mul["defaults"]["notes"]}).json()
+        assert r["edited"] == ["links"]
+        bad = c.put("/api/opdocs/mul", json={"links": "no url here"})
+        assert bad.status_code == 422 and "https://" in bad.json()["error"]
+        r = c.delete("/api/opdocs/mul").json()
+        assert r["edited"] == [] and r["doc"] == mul["doc"]
+        assert c.get("/api/opdocs/nope").status_code == 404

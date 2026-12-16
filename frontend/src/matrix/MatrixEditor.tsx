@@ -22,6 +22,7 @@ import { OPS, OP_BY_KEY } from "./ops";
 import { FUNCS } from "./mexpr";
 import { grid, sizeText, sliceOffset, cellIndex } from "./layout";
 import { PALETTE_MIME } from "./MatrixCanvas";
+import { OpHelp } from "./OpHelp";
 
 type Props = {
   state: LabState;
@@ -63,7 +64,7 @@ export function MatrixEditor({ state, results, update, add, copyResult }: Props)
         <h4>Objects</h4>
         <div className="mx-pal-items">
           {PALETTE_OBJECTS.map((p) => (
-            <PaletteButton key={p.item} item={p.item} label={p.label} title={p.title} onAdd={add} />
+            <PaletteButton key={p.item} item={p.item} label={p.label} title={p.title} onAdd={add} help={p.item === "expr" ? "equation" : undefined} />
           ))}
         </div>
         {GROUPS.map((g) => (
@@ -71,12 +72,12 @@ export function MatrixEditor({ state, results, update, add, copyResult }: Props)
             <h4>{g.title}</h4>
             <div className="mx-pal-items">
               {OPS.filter((o) => o.group === g.key).map((o) => (
-                <PaletteButton key={o.key} item={`op:${o.key}`} label={`${o.symbol}  ${o.name}`} title={o.doc} onAdd={add} />
+                <PaletteButton key={o.key} item={`op:${o.key}`} label={`${o.symbol}  ${o.name}`} title={o.doc} onAdd={add} help={o.key} />
               ))}
             </div>
           </div>
         ))}
-        <p className="muted small">Drag onto the canvas, or click to add in the middle of the view.</p>
+        <p className="muted small">Drag onto the canvas, or click to add in the middle of the view. Hover a ? for the definition; click it for the full page with Wikipedia links.</p>
       </div>
       <div className="mx-inspect">
         {sel ? (
@@ -84,7 +85,8 @@ export function MatrixEditor({ state, results, update, add, copyResult }: Props)
             <div className="mx-insp-head">
               <LabelInput node={sel} nodes={state.nodes} onChange={(label) => setNode(sel.id, { label })} />
               <span className="muted small">
-                {sel.kind === "value" ? "object" : sel.kind === "op" ? OP_BY_KEY.get(sel.op)?.name : "equation"} ·{" "}
+                {sel.kind === "value" ? "object" : sel.kind === "op" ? OP_BY_KEY.get(sel.op)?.name : "equation"}
+                {sel.kind !== "value" && <OpHelp opKey={sel.kind === "op" ? sel.op : "equation"} />} ·{" "}
                 {sizeText(sel.kind === "value" ? sel.shape : results.get(sel.id)?.t?.shape ?? null)}
               </span>
               <span className="spacer" />
@@ -129,8 +131,9 @@ export function MatrixEditor({ state, results, update, add, copyResult }: Props)
   );
 }
 
-function PaletteButton({ item, label, title, onAdd }: { item: string; label: string; title: string; onAdd: (i: string) => void }) {
+function PaletteButton({ item, label, title, onAdd, help }: { item: string; label: string; title: string; onAdd: (i: string) => void; help?: string }) {
   return (
+    <span className="mx-pal-wrap">
     <button
       className="mx-pal"
       draggable
@@ -143,6 +146,8 @@ function PaletteButton({ item, label, title, onAdd }: { item: string; label: str
     >
       {label}
     </button>
+      {help && <OpHelp opKey={help} />}
+    </span>
   );
 }
 
@@ -171,31 +176,31 @@ function LabelInput({ node, nodes, onChange }: { node: LabNode; nodes: LabNode[]
 
 // ------------------------------------------------------------------ value objects
 
-const PRESETS: { key: string; label: string; make: (shape: Shape) => { shape: Shape; fill: (idx: number[]) => string } | string }[] = [
-  { key: "zeros", label: "Zeros", make: (s) => ({ shape: s, fill: () => "0" }) },
-  { key: "ones", label: "Ones", make: (s) => ({ shape: s, fill: () => "1" }) },
+const PRESETS: { key: string; label: string; desc: string; link?: string; make: (shape: Shape) => { shape: Shape; fill: (idx: number[]) => string } | string }[] = [
+  { key: "zeros", label: "Zeros", desc: "Every entry 0, keeping the current shape.", make: (s) => ({ shape: s, fill: () => "0" }) },
+  { key: "ones", label: "Ones", desc: "Every entry 1, keeping the current shape.", make: (s) => ({ shape: s, fill: () => "1" }) },
   {
     key: "identity",
-    label: "Identity",
+    label: "Identity", desc: "1 where all indices are equal (the diagonal), 0 elsewhere. For a square matrix this is I, the identity of matrix multiplication: A·I = I·A = A. Needs rank 2 or more.", link: "Identity_matrix",
     make: (s) => (s.length < 2 ? "identity needs a matrix" : { shape: s, fill: (i) => (i.every((v) => v === i[0]) ? "1" : "0") }),
   },
   {
     key: "count",
-    label: "1, 2, 3, …",
+    label: "1, 2, 3, …", desc: "Entries numbered 1, 2, 3, … in row-major order (last index changes fastest). Useful for seeing where Transpose, Permute axes and Reshape move each entry.", link: "Row-_and_column-major_order",
     make: (s) => ({ shape: s, fill: (idx) => String(idx.reduce((a, v, k) => a * s[k] + v, 0) + 1) }),
   },
-  { key: "random", label: "Random −9…9", make: (s) => ({ shape: s, fill: () => String(Math.floor(Math.random() * 19) - 9) }) },
+  { key: "random", label: "Random −9…9", desc: "Random whole numbers from −9 to 9, keeping the current shape.", make: (s) => ({ shape: s, fill: () => String(Math.floor(Math.random() * 19) - 9) }) },
   {
     key: "hilbert",
-    label: "Hilbert 1/(i+j+1)",
+    label: "Hilbert 1/(i+j+1)", desc: "Hᵢⱼ = 1/(i + j + 1) with indices from 0. A classic badly conditioned matrix: its inverse has large whole-number entries, which exact arithmetic shows without rounding errors. Needs a matrix.", link: "Hilbert_matrix",
     make: (s) => (s.length !== 2 ? "Hilbert needs a matrix" : { shape: s, fill: ([i, j]) => (i + j === 0 ? "1" : `1/${i + j + 1}`) }),
   },
-  { key: "sx", label: "Pauli σx", make: () => ({ shape: [2, 2], fill: ([i, j]) => (i !== j ? "1" : "0") }) },
-  { key: "sy", label: "Pauli σy", make: () => ({ shape: [2, 2], fill: ([i, j]) => (i === j ? "0" : i === 0 ? "-i" : "i") }) },
-  { key: "sz", label: "Pauli σz", make: () => ({ shape: [2, 2], fill: ([i, j]) => (i !== j ? "0" : i === 0 ? "1" : "-1") }) },
+  { key: "sx", label: "Pauli σx", desc: "Pauli σx = [[0, 1], [1, 0]]: the spin-½ operator along x, and the quantum NOT gate. Sets the shape to 2×2. Hermitian and unitary; σx² = I.", link: "Pauli_matrices", make: () => ({ shape: [2, 2], fill: ([i, j]) => (i !== j ? "1" : "0") }) },
+  { key: "sy", label: "Pauli σy", desc: "Pauli σy = [[0, −i], [i, 0]]: the spin-½ operator along y. Sets the shape to 2×2. σxσy = iσz, and the three Pauli matrices anticommute pairwise.", link: "Pauli_matrices", make: () => ({ shape: [2, 2], fill: ([i, j]) => (i === j ? "0" : i === 0 ? "-i" : "i") }) },
+  { key: "sz", label: "Pauli σz", desc: "Pauli σz = [[1, 0], [0, −1]]: the spin-½ operator along z. Sets the shape to 2×2. Its eigenvectors (1, 0) and (0, 1) are spin up and spin down.", link: "Pauli_matrices", make: () => ({ shape: [2, 2], fill: ([i, j]) => (i !== j ? "0" : i === 0 ? "1" : "-1") }) },
   {
     key: "eps",
-    label: "Levi-Civita ε (3×3×3)",
+    label: "Levi-Civita ε (3×3×3)", desc: "Levi-Civita symbol εᵢⱼₖ, a 3×3×3 tensor: +1 when (i, j, k) is an even permutation of (0, 1, 2), −1 for an odd one, 0 when an index repeats. Sets the shape to 3×3×3. It gives the cross product, (u × v)ᵢ = Σⱼₖ εᵢⱼₖ uⱼ vₖ, and the determinant of a 3×3 matrix.", link: "Levi-Civita_symbol",
     make: () => ({
       shape: [3, 3, 3],
       fill: ([a, b, c]) => (a === b || b === c || a === c ? "0" : (b - a + 3) % 3 === 1 ? "1" : "-1"),
@@ -270,7 +275,7 @@ function ValueEditor({ n, fmt, set }: { n: ValueNode; fmt: N.NumFormat; set: (p:
         <select value="" onChange={(e) => e.target.value && applyPreset(e.target.value)}>
           <option value="">Fill…</option>
           {PRESETS.map((p) => (
-            <option key={p.key} value={p.key}>
+            <option key={p.key} value={p.key} title={p.desc}>
               {p.label}
             </option>
           ))}
@@ -278,8 +283,8 @@ function ValueEditor({ n, fmt, set }: { n: ValueNode; fmt: N.NumFormat; set: (p:
         <span className="muted small">rank {n.shape.length}</span>
       </div>
       {shapeErr && <div className="mx-err-inline">{shapeErr}</div>}
-      <SliceSelect shape={n.shape} slice={n.slice} onChange={(slice) => set({ slice })} />
-      <EntryGrid shape={n.shape} slice={n.slice} get={(k) => n.data[k]} set={setEntry} />
+      <FillLegend />
+      <Slices shape={n.shape} n={n} set={set} get={(k) => n.data[k]} edit={setEntry} />
       <details className="mx-text" open={text !== null} onToggle={(e) => (e.currentTarget.open ? setText((x) => x ?? T.toNested(toTensorLoose(n), "exact")) : setText(null))}>
         <summary className="muted small">Edit as text (nested lists)</summary>
         {text !== null && (
@@ -326,6 +331,74 @@ function AxisInput({ value, onCommit }: { value: number; onCommit: (v: number) =
         }
       }}
     />
+  );
+}
+
+function FillLegend() {
+  return (
+    <details className="mx-legend">
+      <summary className="muted small">ⓘ What the Fill presets mean</summary>
+      <dl>
+        {PRESETS.map((p) => (
+          <div key={p.key}>
+            <dt>{p.label}</dt>
+            <dd>
+              {p.desc}
+              {p.link && (
+                <>
+                  {" "}
+                  <a href={`https://en.wikipedia.org/wiki/${p.link}`} target="_blank" rel="noreferrer">
+                    Wikipedia ↗
+                  </a>
+                </>
+              )}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+  );
+}
+
+const ALL_SLICES = 24; // above this many 2-D slices, the editor shows one at a time
+
+/**
+ * Entries of a tensor of any rank. Rank ≤ 2 is one grid; higher ranks show every 2-D slice at
+ * once (each captioned with its leading indices), or one at a time with a picker when there are many.
+ */
+function Slices({ shape, n, set, get, edit, fmt }: { shape: Shape; n: LabNode; set: (p: { slice?: number[]; fan?: boolean }) => void; get: (k: number) => string; edit?: (k: number, v: string) => void; fmt?: N.NumFormat }) {
+  if (shape.length <= 2) return <EntryGrid shape={shape} get={get} set={edit} fmt={fmt} />;
+  const lead = shape.slice(0, -2);
+  const count = T.size(lead);
+  return (
+    <div className="mx-slices">
+      <div className="mx-slice-row">
+        <span className="small">
+          <b>{count}</b> slices of {shape[shape.length - 2]}×{shape[shape.length - 1]} — each grid is the last two axes; the caption gives the index on the other axes.
+        </span>
+        <label className="inline small">
+          <input type="checkbox" checked={!!n.fan} onChange={(e) => set({ fan: e.target.checked })} /> fan out on the canvas
+        </label>
+      </div>
+      {count <= ALL_SLICES ? (
+        <div className="mx-slice-grids">
+          {Array.from({ length: count }, (_, k) => {
+            const index = T.unravel(k, lead);
+            return (
+              <div key={k} className="mx-slice-grid">
+                <div className="mx-fan-label">[{index.join(", ")}, :, :]</div>
+                <EntryGrid shape={shape} slice={index} get={get} set={edit} fmt={fmt} />
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <>
+          <SliceSelect shape={shape} slice={n.slice} onChange={(slice) => set({ slice })} />
+          <EntryGrid shape={shape} slice={n.slice} get={get} set={edit} fmt={fmt} />
+        </>
+      )}
+    </div>
   );
 }
 
@@ -418,7 +491,7 @@ function EntryGrid({ shape, slice, get, set, fmt }: { shape: Shape; slice?: numb
   );
 }
 
-function ResultView({ r, n, set, fmt }: { r?: Result; n: LabNode; set: (p: { slice?: number[] }) => void; fmt: N.NumFormat }) {
+function ResultView({ r, n, set, fmt }: { r?: Result; n: LabNode; set: (p: { slice?: number[]; fan?: boolean }) => void; fmt: N.NumFormat }) {
   if (!r) return null;
   if (r.error)
     return (
@@ -434,8 +507,7 @@ function ResultView({ r, n, set, fmt }: { r?: Result; n: LabNode; set: (p: { sli
         Result: {sizeText(t.shape)}
         {r.caption ? ` = ${r.caption}` : ""}
       </div>
-      <SliceSelect shape={t.shape} slice={n.slice} onChange={(slice) => set({ slice })} />
-      <EntryGrid shape={t.shape} slice={n.slice} get={(k) => N.fmtC(t.data[k])} fmt={fmt} />
+      <Slices shape={t.shape} n={n} set={set} get={(k) => N.fmtC(t.data[k])} fmt={fmt} />
     </>
   );
 }
@@ -540,6 +612,7 @@ function ExprEditor({ n, state, r, set }: { n: ExprNode; state: LabState; r?: Re
                   {k}({f.args})
                 </code>{" "}
                 {f.doc}
+                {f.op && <OpHelp opKey={f.op} />}
               </li>
             ))}
           </ul>
