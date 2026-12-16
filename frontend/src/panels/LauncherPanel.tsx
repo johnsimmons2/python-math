@@ -13,11 +13,35 @@ const PRESETS: { label: string; spec: CollectionSpec }[] = [
   { label: "Factorials ×200", spec: { kind: "sequence", name: "factorials", params: { count: 200 } } },
 ];
 
+type Mode = "list" | "ranges" | "formula" | "recurrence" | "sequence";
+const MODES: { m: Mode; label: string }[] = [
+  { m: "list", label: "List of values" },
+  { m: "ranges", label: "Ranges" },
+  { m: "formula", label: "Formula" },
+  { m: "recurrence", label: "Recurrence" },
+  { m: "sequence", label: "Sequence" },
+];
+const MAX_SEPARATE_TABS = 20;
+
+const FORMULA_EXAMPLES = ["n^2 + 1", "2^n - 1", "prime(n)", "n * (n + 1) / 2", "fib(n)", "binomial(2*n, n)", "n.digit_sum"];
+type Rec = { expr: string; initial: string; start: string; count: string };
+const RECURRENCES: { label: string; r: Rec }[] = [
+  { label: "Fibonacci", r: { expr: "a(n-1) + a(n-2)", initial: "0, 1", start: "0", count: "100" } },
+  { label: "Pell", r: { expr: "2*a(n-1) + a(n-2)", initial: "0, 1", start: "0", count: "100" } },
+  { label: "Catalan", r: { expr: "a(n-1) * 2 * (2*n - 1) / (n + 1)", initial: "1", start: "0", count: "200" } },
+  { label: "Sylvester", r: { expr: "a(n-1)^2 - a(n-1) + 1", initial: "2", start: "0", count: "12" } },
+  { label: "Hofstadter Q", r: { expr: "a(n - a(n-1)) + a(n - a(n-2))", initial: "1, 1", start: "1", count: "1000" } },
+  { label: "Stern diatomic", r: { expr: "if n mod 2 == 0 then a(n/2) else a((n-1)/2) + a((n+1)/2)", initial: "0, 1", start: "0", count: "500" } },
+];
+
 export function LauncherPanel(props: IDockviewPanelProps) {
   const meta = useApp((s) => s.meta);
-  const [mode, setMode] = useState<"list" | "range" | "sequence">("list");
+  const [mode, setMode] = useState<Mode>("list");
   const [text, setText] = useState("2, 3, 5, 7, 11, 2^127 - 1, 1e30, 100!");
-  const [range, setRange] = useState({ start: "1", stop: "1000", step: "1" });
+  const [ranges, setRanges] = useState("1..100, 1000..2000 step 10, 2^64..2^64 + 50");
+  const [separate, setSeparate] = useState(false);
+  const [formula, setFormula] = useState({ expr: "n^2 + 1", start: "1", stop: "1000" });
+  const [rec, setRec] = useState<Rec>(RECURRENCES[0].r);
   const [seqName, setSeqName] = useState("primes");
   const [seqParams, setSeqParams] = useState<Record<string, string>>({});
   const [anum, setAnum] = useState("");
@@ -31,6 +55,14 @@ export function LauncherPanel(props: IDockviewPanelProps) {
     setError(null);
     try {
       const d = await api.describe(spec, props.api.id);
+      const rs = d.spec.kind === "ranges" ? d.spec.ranges ?? [] : [];
+      if (separate && rs.length > 1) {
+        // one tab per range: the last one takes this page's place
+        if (rs.length > MAX_SEPARATE_TABS) throw new Error(`that would open ${rs.length} tabs; at most ${MAX_SEPARATE_TABS} at once`);
+        const each = await Promise.all(rs.map((r) => api.describe({ kind: "range", ...r }, props.api.id)));
+        each.forEach((x, i) => openCollection(x.spec, x.title, i === each.length - 1 ? props.api.id : undefined));
+        return;
+      }
       openCollection(d.spec, d.title, props.api.id);
     } catch (e: any) {
       setError({ msg: e.message });
@@ -62,10 +94,12 @@ export function LauncherPanel(props: IDockviewPanelProps) {
         setBusy(true);
         const r = await api.parse(text, force);
         await open({ kind: "explicit", ids: r.items.map((i) => i.id), source: text });
-      } else if (mode === "range") {
-        setBusy(true);
-        const [start, stop, step] = await Promise.all([parseOne(range.start), parseOne(range.stop), parseOne(range.step || "1")]);
-        await open({ kind: "range", start, stop, step });
+      } else if (mode === "ranges") {
+        await open({ kind: "ranges", source: ranges });
+      } else if (mode === "formula") {
+        await open({ kind: "formula", ...formula });
+      } else if (mode === "recurrence") {
+        await open({ kind: "recurrence", ...rec });
       } else {
         const seq = meta?.sequences.find((s) => s.name === seqName);
         const params: Record<string, any> = {};
@@ -139,9 +173,9 @@ export function LauncherPanel(props: IDockviewPanelProps) {
       </div>
 
       <div className="seg">
-        {(["list", "range", "sequence"] as const).map((m) => (
+        {MODES.map(({ m, label }) => (
           <button key={m} className={mode === m ? "on" : ""} onClick={() => setMode(m)}>
-            {m === "list" ? "List of values" : m === "range" ? "Range" : "Sequence"}
+            {label}
           </button>
         ))}
       </div>
@@ -155,14 +189,79 @@ export function LauncherPanel(props: IDockviewPanelProps) {
           <textarea rows={5} value={text} onChange={(e) => setText(e.target.value)} spellCheck={false} />
         </div>
       )}
-      {mode === "range" && (
-        <div className="form row">
-          {(["start", "stop", "step"] as const).map((f) => (
-            <label key={f}>
-              {f}
-              <input value={range[f]} onChange={(e) => setRange({ ...range, [f]: e.target.value })} />
+      {mode === "ranges" && (
+        <div className="form">
+          <p className="hint">
+            Ranges separated by commas or new lines: <code>1..100</code>, <code>0..1000 step 5</code>, <code>100..1 step -1</code>, or a
+            single value. Ends can be expressions such as <code>2^64</code> or <code>10!</code>. Numbers come in the order given.
+          </p>
+          <textarea rows={3} value={ranges} onChange={(e) => setRanges(e.target.value)} spellCheck={false} />
+          <label className="inline check">
+            <input type="checkbox" checked={separate} onChange={(e) => setSeparate(e.target.checked)} />
+            Open each range as its own tab
+          </label>
+        </div>
+      )}
+      {mode === "formula" && (
+        <div className="form">
+          <p className="hint">
+            A formula in <code>n</code>, computed exactly as you scroll, so long ranges are fine. Properties work too:{" "}
+            <code>n.digit_sum</code>, <code>is_prime(n + 2)</code>, <code>prime(n)</code> (the n-th prime).
+          </p>
+          <label className="term-line">
+            <span>a(n) =</span>
+            <input className="term-expr" value={formula.expr} spellCheck={false} onChange={(e) => setFormula({ ...formula, expr: e.target.value })} onKeyDown={(e) => e.key === "Enter" && submit()} />
+          </label>
+          <div className="row">
+            <label>
+              n from
+              <input value={formula.start} onChange={(e) => setFormula({ ...formula, start: e.target.value })} />
             </label>
-          ))}
+            <label>
+              to
+              <input value={formula.stop} onChange={(e) => setFormula({ ...formula, stop: e.target.value })} />
+            </label>
+          </div>
+          <div className="fe-examples">
+            {FORMULA_EXAMPLES.map((x) => (
+              <button key={x} className="chip-btn" onClick={() => setFormula({ ...formula, expr: x })}>
+                {x}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {mode === "recurrence" && (
+        <div className="form">
+          <p className="hint">
+            Each term from earlier ones: <code>a(n-1)</code>, <code>a(n-2)</code>, or any earlier term such as <code>a(n/2)</code> or{" "}
+            <code>a(n - a(n-1))</code>. The initial values are the first terms; the formula gives the rest.
+          </p>
+          <label className="term-line">
+            <span>a(n) =</span>
+            <input className="term-expr" value={rec.expr} spellCheck={false} onChange={(e) => setRec({ ...rec, expr: e.target.value })} onKeyDown={(e) => e.key === "Enter" && submit()} />
+          </label>
+          <div className="row">
+            <label className="grow">
+              initial values a({rec.start || 0}), a({(Number(rec.start) || 0) + 1}), …
+              <input value={rec.initial} onChange={(e) => setRec({ ...rec, initial: e.target.value })} />
+            </label>
+            <label>
+              first index
+              <input value={rec.start} onChange={(e) => setRec({ ...rec, start: e.target.value })} />
+            </label>
+            <label>
+              terms
+              <input value={rec.count} onChange={(e) => setRec({ ...rec, count: e.target.value })} />
+            </label>
+          </div>
+          <div className="fe-examples">
+            {RECURRENCES.map((x) => (
+              <button key={x.label} className="chip-btn" title={`a(n) = ${x.r.expr}; starts ${x.r.initial}`} onClick={() => setRec(x.r)}>
+                {x.label}
+              </button>
+            ))}
+          </div>
         </div>
       )}
       {mode === "sequence" && (

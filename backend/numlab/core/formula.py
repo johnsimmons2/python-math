@@ -210,6 +210,16 @@ def _digit_count(n, b=10):
     return len(gmpy2.digits(n, b)) if b <= 62 else len(_digit_list(n, b))
 
 
+def _nth_prime(n):
+    if n < 1:
+        raise Undefined("prime(k) needs k ≥ 1")
+    if n > 10**8:
+        raise Undefined("prime(k) is computed for k up to 10^8")
+    from sympy import prime
+
+    return int(prime(n))
+
+
 def _exact_part(v, part):
     v = _num(v)
     if not isinstance(v, (int, Fraction)):
@@ -245,6 +255,7 @@ FUNCS = {
     "order": _order,
     "v": _v,
     "numerator": lambda a: _exact_part(a, "numerator"),
+    "prime": lambda n: _nth_prime(_int_arg(n, "prime")),
     "denominator": lambda a: _exact_part(a, "denominator"),
     "reverse": lambda n: int(str(abs(_int_arg(n, "reverse")))[::-1]) * (1 if _int_arg(n, "reverse") >= 0 else -1),
 }
@@ -252,7 +263,7 @@ FUNCS = {
 # names still works as a function: with another number of arguments or name=value parameters it is
 # the property, and a user's own formula always wins.
 ARITY = {"mod": (2, 2), "legendre": (2, 2), "order": (2, 2), "v": (2, 2), "digits": (1, 2), "digit_list": (1, 2),
-         "numerator": (1, 1), "denominator": (1, 1), "isqrt": (1, 1)}
+         "numerator": (1, 1), "denominator": (1, 1), "isqrt": (1, 1), "prime": (1, 1)}
 CONSTS = {"true": True, "false": False, "pi": math.pi, "e": math.e}
 
 
@@ -263,8 +274,11 @@ class Compiled:
     calls: list[str]  # property names used as functions on other numbers
 
 
-def compile_formula(source: str, cls: str, registry, resolve_name) -> Compiled:
-    """Compile a formula. ``resolve_name(user_name) -> internal prop name`` (raises FormulaError)."""
+def compile_formula(source: str, cls: str, registry, resolve_name, *, var: str = "x", sequence=None) -> Compiled:
+    """Compile a formula. ``resolve_name(user_name) -> internal prop name`` (raises FormulaError).
+
+    ``var`` names the object (``n`` for tab sources). ``sequence = (name, get)`` makes ``name(i)`` call
+    ``get(i)``: a recurrence reading its own earlier terms."""
     try:
         tree = _parser.parse(source)
     except LarkError as e:
@@ -289,7 +303,7 @@ def compile_formula(source: str, cls: str, registry, resolve_name) -> Compiled:
                 k = pd.params[0].name
             if k in out:
                 raise FormulaError(f"{prop}: parameter {k} given twice")
-            if getattr(vn, "data", None) == "name" and str(vn.children[0]) not in ("x", *CONSTS):
+            if getattr(vn, "data", None) == "name" and str(vn.children[0]) not in (var, *CONSTS):
                 out[k] = str(vn.children[0])  # a word, for text / enum parameters
                 continue
             try:
@@ -309,13 +323,13 @@ def compile_formula(source: str, cls: str, registry, resolve_name) -> Compiled:
     def prop_of(base, prop, nodes):
         internal = resolve_name(prop)
         kw = const_params(prop, internal, nodes) if nodes else {}
-        if getattr(base, "data", None) == "name" and str(base.children[0]) == "x":
+        if getattr(base, "data", None) == "name" and str(base.children[0]) == var:
             deps.append(prop)
 
             def get(x, p):
                 v = p.get(internal, **kw)
                 if is_error(v):
-                    raise Undefined(f"x.{prop} is undefined")
+                    raise Undefined(f"{var}.{prop} is undefined")
                 return v
 
             return get
@@ -325,7 +339,7 @@ def compile_formula(source: str, cls: str, registry, resolve_name) -> Compiled:
 
     def named(nd) -> bool:
         return (getattr(nd, "data", None) == "compare" and len(nd.children) == 3 and str(nd.children[1]) == "="
-                and getattr(nd.children[0], "data", None) == "name" and str(nd.children[0].children[0]) != "x")
+                and getattr(nd.children[0], "data", None) == "name" and str(nd.children[0].children[0]) != var)
 
     def is_prop_call(fname, nodes) -> bool:
         """Whether a name that is both a function and a property means the property here."""
@@ -351,12 +365,12 @@ def compile_formula(source: str, cls: str, registry, resolve_name) -> Compiled:
             return lambda x, p: v
         if t == "name":
             n = str(ch[0])
-            if n == "x":
+            if n == var:
                 return lambda x, p: x
             if n in CONSTS:
                 c = CONSTS[n]
                 return lambda x, p: c
-            raise FormulaError(f"unknown name '{n}' (use x for the object, x.{n} for a property)")
+            raise FormulaError(f"unknown name '{n}' (use {var} for the object, {var}.{n} for a property)")
         if t == "attr":
             return prop_of(ch[0], str(ch[1]), [])
         if t == "attrcall":
@@ -364,6 +378,12 @@ def compile_formula(source: str, cls: str, registry, resolve_name) -> Compiled:
         if t == "call":
             fname = str(ch[0])
             nodes = [a for a in ch[1:] if a is not None]
+            if sequence is not None and fname == sequence[0]:
+                if len(nodes) != 1:
+                    raise FormulaError(f"{fname}(…) takes one index, such as {fname}({var} - 1)")
+                get, idx = sequence[1], ev(nodes[0])
+                calls.append(fname)
+                return lambda x, p: get(_num(idx(x, p)))
             if fname in FUNCS and not is_prop_call(fname, nodes):
                 f = FUNCS[fname]
                 lo, hi = ARITY.get(fname, (0, 99))

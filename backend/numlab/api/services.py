@@ -10,6 +10,7 @@ from collections import OrderedDict
 from typing import Callable
 
 from numlab.api.formulas import payload as formula_payload
+from numlab.core import settings as opts
 from numlab.core.numbers import int_id, int_key, is_hash_id, to_wire
 from numlab.core.registry import REGISTRY, RefError, error_value
 from numlab.engine.supervisor import Job, JobError, Supervisor
@@ -320,6 +321,8 @@ class CollectionService:
             if step == 0:
                 raise UserError("step cannot be 0")
             return {"kind": "range", "cls": "integer", "start": str(start), "stop": str(stop), "step": str(step)}
+        if kind in ("ranges", "formula", "recurrence"):
+            return self._normalize_typed(kind, spec)
         if kind == "sequence":
             name = spec.get("name")
             seq = REGISTRY.sequences.get(name)
@@ -395,8 +398,80 @@ class CollectionService:
                     "negate": bool(spec.get("negate"))}
         raise UserError(f"unknown collection kind {kind!r}")
 
+    def _normalize_typed(self, kind: str, spec: dict) -> dict:
+        """Tabs typed on the New tab page: a list of ranges, a formula a(n), or a recurrence."""
+        from numlab.core import terms
+        from numlab.core.expr import ExprError
+        from numlab.core.formula import FormulaError
+
+        try:
+            if kind == "ranges":
+                source = str(spec.get("source") or "")
+                ranges = spec.get("ranges")
+                if ranges is None:
+                    ranges = terms.parse_ranges(source)
+                else:
+                    ranges = terms.parse_ranges(", ".join(f"{r['start']}..{r['stop']} step {r.get('step', 1)}" for r in ranges))
+                return {"kind": "ranges", "cls": "integer", "ranges": ranges, "source": source}
+            expr = terms.clean_formula(str(spec.get("expr") or ""))
+            terms.compile_term(expr, recurrence=kind == "recurrence")  # report mistakes now, not per term
+            if kind == "formula":
+                start = terms.exact_int(str(spec.get("start", "")), "the first n")
+                stop = terms.exact_int(str(spec.get("stop", "")), "the last n")
+                if stop < start:
+                    raise UserError("the last n must be at least the first")
+                return {"kind": "formula", "cls": "integer", "expr": expr, "start": str(start), "stop": str(stop)}
+            start = terms.exact_int(str(spec.get("start") or "0"), "the first index")
+            count = terms.exact_int(str(spec.get("count") or ""), "the number of terms")
+            if not 1 <= count <= terms.MAX_RECURRENCE_TERMS:
+                raise UserError(f"the number of terms must be from 1 to {terms.MAX_RECURRENCE_TERMS:,}")
+            init = spec.get("initial", "")
+            init = [str(v) for v in init] if isinstance(init, list) else terms._split_top(str(init))
+            initial = [terms.exact_int(v, "each initial value") for v in init]
+            return {"kind": "recurrence", "cls": "integer", "expr": expr, "initial": [str(v) for v in initial],
+                    "start": str(start), "count": count}
+        except (ExprError, FormulaError, KeyError, TypeError) as e:
+            raise UserError(str(e).strip("'\"")) from None
+
+    async def _terms(self, job) -> list[int]:
+        try:
+            return await asyncio.wrap_future(job.future)
+        except JobError as e:
+            if e.kind == "error" and str(e).startswith(("TermError: ", "FormulaError: ")):
+                raise UserError(str(e).split(": ", 1)[1]) from None
+            raise
+
+    async def _recurrence(self, spec: dict, owner) -> list[int]:
+        h = self.spec_hash(spec)
+        data = await asyncio.to_thread(self.store.get_seq, h)
+        if data is not None:
+            return data
+        j = self._gen_jobs.get(h)
+        if j is None or j.state in ("failed", "cancelled"):
+            j = self._gen_jobs[h] = self.sup.submit(
+                "recurrence_terms",
+                {"source": spec["expr"], "initial": spec["initial"], "start": int(spec["start"]), "count": spec["count"],
+                 "max_bits": int(opts.get("guards.max_input_bits"))},
+                pool="batch", owner=owner, label=f"compute {self.title(spec)}")
+        data = await self._terms(j)
+        await asyncio.to_thread(self.store.put_seq, h, data)
+        return data
+
     def title(self, spec: dict) -> str:
         k = spec["kind"]
+        if k == "ranges":
+            from numlab.core.terms import ranges_title
+
+            return ranges_title(spec.get("source", ""), spec["ranges"])
+        if k == "formula":
+            from numlab.core.terms import formula_title
+
+            return formula_title(spec["expr"], f"n = {_short(spec['start'])}..{_short(spec['stop'])}")
+        if k == "recurrence":
+            from numlab.core.terms import formula_title
+
+            init = ", ".join(spec["initial"][:3]) + (", …" if len(spec["initial"]) > 3 else "")
+            return formula_title(spec["expr"], f"from {init}" if init else f"{spec['count']:,} terms")
         if k == "explicit":
             src = spec.get("source") or ", ".join(spec["ids"][:4])
             return src if len(src) <= 32 else src[:30] + "…"
@@ -551,6 +626,14 @@ class CollectionService:
     # -------------------------------------------------------------- public
     async def length(self, spec: dict, owner=None) -> int:
         k = spec["kind"]
+        if k == "ranges":
+            from numlab.core.terms import range_length
+
+            return sum(range_length(r) for r in spec["ranges"])
+        if k == "formula":
+            return int(spec["stop"]) - int(spec["start"]) + 1
+        if k == "recurrence":
+            return len(await self._recurrence(spec, owner))
         if k == "explicit":
             return len(spec["ids"])
         if k == "range":
@@ -575,6 +658,33 @@ class CollectionService:
 
     async def window(self, spec: dict, offset: int, limit: int, owner=None) -> list[int]:
         k = spec["kind"]
+        if k == "ranges":
+            from numlab.core.terms import range_length
+
+            out = []
+            for r in spec["ranges"]:
+                n = range_length(r)
+                if offset < n and len(out) < limit:
+                    a, s = int(r["start"]), int(r["step"])
+                    take = range(offset, min(n, offset + limit - len(out)))
+                    out.extend(a + s * i for i in take)
+                offset = max(0, offset - n)
+            return out
+        if k == "recurrence":
+            return (await self._recurrence(spec, owner))[offset : offset + limit]
+        if k == "formula":
+            ck = (self.spec_hash(spec), offset, limit)
+            if ck in self._window_cache:
+                self._window_cache.move_to_end(ck)
+                return self._window_cache[ck]
+            first = int(spec["start"]) + offset
+            j = self.sup.submit("formula_terms", {"source": spec["expr"], "first": first, "count": limit},
+                                pool="interactive", owner=owner, label=f"a(n) = {spec['expr'][:40]}, n = {first:,}…")
+            vals = await self._terms(j)
+            self._window_cache[ck] = vals
+            while len(self._window_cache) > 256:
+                self._window_cache.popitem(last=False)
+            return vals
         if k == "explicit":
             ids = spec["ids"][offset : offset + limit]
             return [self.objects.resolve("integer", i) for i in ids]

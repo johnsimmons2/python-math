@@ -181,6 +181,24 @@ def sieve_block(ctx, k: int):
     return write_block(_data_dir, k, tick=lambda done, total: ctx.tick(done, total))
 
 
+def formula_terms(ctx, source: str, first: int, count: int):
+    from numlab.core import terms
+
+    return terms.formula_terms(source, first, count, tick=lambda: ctx.tick())
+
+
+def recurrence_terms(ctx, source: str, initial: list, start: int, count: int, max_bits: int):
+    from numlab.core import terms
+
+    done = [0]
+
+    def tick():
+        done[0] += 1
+        ctx.tick(done[0], count)
+
+    return terms.recurrence_terms(source, [int(v) for v in initial], start, count, max_bits, tick=tick)
+
+
 def aliquot_block(ctx, k: int):
     from numlab.store.aliquot import write_block
 
@@ -254,6 +272,8 @@ TASKS = {
         sequence_generate,
         sieve_block,
         aliquot_block,
+        formula_terms,
+        recurrence_terms,
         parse_values,
         gpu_info,
         debug_hang,

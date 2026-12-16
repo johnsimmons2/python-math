@@ -33,7 +33,10 @@ export type CollectionSpec =
   | { kind: "sequence"; name: string; params: Record<string, any>; cls?: string }
   | { kind: "filter"; base: CollectionSpec; where: Cond[]; mode?: "all" | "any"; negate?: boolean; cls?: string }
   | { kind: "setop"; op: SetOp; a: CollectionSpec; b: CollectionSpec; names?: string[]; cls?: string }
-  | { kind: "oeis"; anum: string; cls?: string };
+  | { kind: "oeis"; anum: string; cls?: string }
+  | { kind: "ranges"; source: string; ranges?: { start: string; stop: string; step: string }[]; cls?: string }
+  | { kind: "formula"; expr: string; start: string; stop: string; cls?: string }
+  | { kind: "recurrence"; expr: string; initial: string | string[]; start: string; count: string | number; cls?: string };
 
 export type OeisStatus = {
   installed: boolean;

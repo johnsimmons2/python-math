@@ -568,3 +568,11 @@ label.inline { display: flex; gap: 6px; align-items: center; color: var(--muted)
 .op-links { margin: 0; padding-left: 18px; }
 .op-links li { margin: 2px 0; }
 textarea.mono { font-family: var(--mono); }
+
+/* ---------------------------------------------------------------- typed tab sources (New tab) */
+.term-line { flex-direction: row !important; align-items: center; gap: 8px !important; }
+.term-line > span { font-family: var(--mono); color: var(--text); white-space: nowrap; }
+.term-expr { flex: 1; min-width: 0; font-family: var(--mono); color: var(--text); }
+.form .row label.grow { flex: 1; min-width: 220px; }
+.form .row label.grow input { width: 100%; }
+.form label.check { flex-direction: row; align-items: center; gap: 6px; }
